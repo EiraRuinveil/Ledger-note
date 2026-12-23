@@ -152,7 +152,7 @@ summary{cursor:pointer;font-weight:700}
     <span id="appendInfo" class="sub" style="margin:0"></span>
     <span id="syncStatus" class="sub" style="margin:0" aria-live="polite"></span>
     <span class="sub" id="offsetInfo" style="margin:0"></span>
-    <span class="sub" id="buildStamp" style="margin:0">版 2026-12-23e</span>
+    <span class="sub" id="buildStamp" style="margin:0">版 2026-12-23f</span>
     <span class="sub hideMobile" style="margin:0">同期オフ時はこの端末だけに保存します。</span>
   </div>
 </header>
@@ -270,7 +270,8 @@ summary{cursor:pointer;font-weight:700}
       <button id="sideBack">裏（穴右）</button>
       <button id="pagePrev">◀</button><span id="pageLabel"></span><button id="pageNext">▶</button>
     </div>
-    <div id="previewSvg" style="margin-top:8px"></div>
+    <div class="small" id="previewOffset" style="margin-top:6px"></div>
+    <div id="previewSvg" style="margin-top:4px"></div>
     <p class="small">薄い横線は紙の罫線の位置です（印刷されません）。</p>
   </section>
 </div>
@@ -645,6 +646,9 @@ function pageSvg(page,opts={}){
   s+=`<rect x="0" y="0" width="${p.widthMm}" height="${p.heightMm}" fill="white"/>`;
   if(opts.preview){
     for(let i=0;i<p.rows;i++){const y=rowLineY(p,i);s+=`<line x1="4" y1="${y}" x2="${p.widthMm-4}" y2="${y}" stroke="#cfe3f5" stroke-width="0.25"/>`;}
+    const my=rowLineY(p,Math.min(p.topBlank,p.rows-1))+oy;
+    s+=`<line x1="4" y1="${my}" x2="${p.widthMm-4}" y2="${my}" stroke="red" stroke-width="0.35" stroke-dasharray="2 1.5" opacity="0.75"/>`;
+    s+=`<text x="${p.widthMm-5}" y="${my-1.2}" font-size="3.2" fill="red" text-anchor="end">補正位置</text>`;
     const hx=holesOnLeft(page.side)?9:p.widthMm-9;
     const top=18,bottom=p.heightMm-18;
     for(let i=0;i<p.holes;i++){const y=p.holes===1?top:top+(bottom-top)*i/(p.holes-1);s+=`<circle cx="${hx}" cy="${y}" r="3" fill="none" stroke="#bbb" stroke-width="0.3"/>`;}
@@ -778,6 +782,16 @@ function suggestedStartRow(){
   if(used>p.rows-4) used=p.topBlank;
   return used+1; // 1-based for UI
 }
+function renderPreview(){
+  const p=profile();
+  const po=$("previewOffset");
+  if(po) po.textContent=`補正 上下${p.offsetY}mm・左右${p.offsetX}mm（赤い点線が補正後の位置）`;
+  const pages=monthPages(previewSide);
+  previewPage=Math.min(previewPage,pages.length-1);
+  const page={...pages[previewPage],side:previewSide};
+  $("previewSvg").innerHTML=pageSvg(page,{preview:true});
+  $("pageLabel").textContent=`${previewPage+1} / ${pages.length}`;
+}
 function render(){
   const md=monthData(), p=profile(), {map}=balanceMap();
   if(document.activeElement!==$("titleInput")) $("titleInput").value=state.titleTemplate;
@@ -834,13 +848,10 @@ function render(){
     return `<tr><td>${e.date.slice(5).replace("-","/")}</td><td>${esc(e.category)}</td><td>${esc(displayContent(e))} <button type="button" class="badge ${e.printed?"printed":""}" data-toggle-printed="entry:${e.id}" title="タップで切り替え">${e.printed?"印刷済":"未印刷"}</button></td><td class="num">${e.type==="income"?yen(e.amount):""}</td><td class="num">${e.type==="expense"?yen(e.amount):""}</td><td class="num">${yen(map[e.id])}</td><td style="white-space:nowrap"><button class="iconbtn" data-edit="${e.id}">編集</button> <button class="iconbtn" data-del="${e.id}">削除</button></td></tr>`;
   }).join("");
   $("emptyMsg").style.display=rows.length?"none":"block";
-  renderCategories(); renderPaper(); renderSync();
-  // preview
-  const pages=monthPages(previewSide);
-  previewPage=Math.min(previewPage,pages.length-1);
-  const page={...pages[previewPage],side:previewSide};
-  $("previewSvg").innerHTML=pageSvg(page,{preview:true});
-  $("pageLabel").textContent=`${previewPage+1} / ${pages.length}`;
+  renderPreview();
+  try{ renderCategories(); }catch(e){ console.error(e); }
+  try{ renderPaper(); }catch(e){ console.error(e); }
+  try{ renderSync(); }catch(e){ console.error(e); }
   $("paperBadge").textContent=p.name+(p.name.includes("要テスト印刷")?"":"・要テスト印刷");
 }
 function renderCategories(){
