@@ -152,7 +152,7 @@ summary{cursor:pointer;font-weight:700}
     <span id="appendInfo" class="sub" style="margin:0"></span>
     <span id="syncStatus" class="sub" style="margin:0" aria-live="polite"></span>
     <span class="sub" id="offsetInfo" style="margin:0"></span>
-    <span class="sub" id="buildStamp" style="margin:0">版 2026-12-23j</span>
+    <span class="sub" id="buildStamp" style="margin:0">版 2026-12-23k</span>
     <span class="sub hideMobile" style="margin:0">同期オフ時はこの端末だけに保存します。</span>
   </div>
 </header>
@@ -477,19 +477,23 @@ function titleText(){ return state.titleTemplate.replaceAll("{年}",viewYear).re
 const entryStartRow=p=>Math.max(2,Math.min(p.rows-3,p.topBlank||0));
 const headerRowIndex=p=>entryStartRow(p)-2;
 const carryRowIndex=p=>entryStartRow(p)-1;
-function capacities(p){
+function capacities(p,noCarryFirst=false){
   const usable=Math.max(4,p.rows-entryStartRow(p));
-  return {full:Math.max(1,usable-2), last:Math.max(1,usable-2)};
+  const full=Math.max(1,usable-2);
+  // No 前月繰越 row on page 1: entries start one row higher, so the
+  // first page holds one more entry. Later pages keep 前ページ繰越.
+  return {full, last:full, first:noCarryFirst?full+1:full};
 }
-function paginate(entries,p){
-  const {full,last}=capacities(p); const pages=[]; let rest=[...entries];
+/* First entry row of a month page: page 1 without carry starts right
+   below the header row (where the carry row would have been). */
+const pageEntryStartRow=(p,pi,showCarry)=>(pi===0&&!showCarry)?entryStartRow(p)-1:entryStartRow(p);
+function paginate(entries,p,noCarryFirst=false){
+  const {full,first}=capacities(p,noCarryFirst); const pages=[]; let rest=[...entries];
   if(!rest.length) return [[]];
   while(rest.length){
-    if(rest.length<=last){ pages.push(rest); break; }
-    let take;
-    if(rest.length<=full) take=Math.ceil(rest.length/2);
-    else take=full;
-    pages.push(rest.slice(0,take)); rest=rest.slice(take);
+    const cap=pages.length===0?first:full;
+    if(rest.length<=cap){ pages.push(rest); break; }
+    pages.push(rest.slice(0,cap)); rest=rest.slice(cap);
   }
   return pages;
 }
@@ -538,12 +542,12 @@ function correctionCells(c){
 }
 function monthPages(sideStart){
   const p=profile(), md=monthData(), {map}=balanceMap();
-  const pages=paginate(md.entries,p);
-  const startRow=entryStartRow(p);
+  const pages=paginate(md.entries,p,!md.showCarry);
   let balBeforePage=md.before;
   return pages.map((ents,pi)=>{
     const side=pi%2===0?sideStart:(sideStart==="front"?"back":"front");
     const isLast=pi===pages.length-1;
+    const startRow=pageEntryStartRow(p,pi,md.showCarry);
     const rows=ents.map((e,i)=>({rowIndex:startRow+i,cells:entryCells(e,map[e.id])}));
     const piInc=ents.filter(e=>e.type==="income").reduce((a,e)=>a+e.amount,0);
     const piExp=ents.filter(e=>e.type==="expense").reduce((a,e)=>a+e.amount,0);
@@ -739,7 +743,6 @@ function pageSvg(page,opts={}){
       s+=`<rect x="${qx-1.5}" y="${qy-1.5}" width="${q.size+3}" height="${q.size+3}" fill="white"/>`;
       for(let r=0;r<n;r++){let c=0;while(c<n){if(m.isDark(r,c)){let e=c;while(e<n&&m.isDark(r,e))e++;
         s+=`<rect x="${(qx+c*cell).toFixed(2)}" y="${(qy+r*cell).toFixed(2)}" width="${((e-c)*cell).toFixed(2)}" height="${cell.toFixed(2)}" fill="black"/>`;c=e;}else c++;}}
-      s+=`<text x="${qx+q.size/2}" y="${qy+q.size+3.4}" font-size="2.6" text-anchor="middle" fill="#333">${esc(q.label)}</text>`;
     }
   }
   s+="</svg>";
@@ -805,9 +808,14 @@ const $=id=>document.getElementById(id);
 function toast(msg){const t=$("toast");t.textContent=msg;t.style.display="block";setTimeout(()=>t.style.display="none",3200);}
 function suggestedStartRow(){
   const p=profile(), md=monthData();
-  const printed=md.entries.filter(e=>e.printed).length;
-  const {full}=capacities(p);
-  let used=entryStartRow(p)+(printed===0?0:((printed-1)%full)+1);
+  // Printed corrections occupy append rows too, so count them as well.
+  const printed=md.entries.filter(e=>e.printed).length
+    +state.corrections.filter(c=>c.printed&&entryMonth(c)===md.key).length;
+  const {full,first}=capacities(p,!md.showCarry);
+  const firstStart=pageEntryStartRow(p,0,md.showCarry);
+  let used;
+  if(printed<=first) used=firstStart+printed;
+  else used=entryStartRow(p)+((printed-first-1)%full)+1;
   if(used>p.rows-3) used=entryStartRow(p);
   return used+1; // 1-based for UI
 }
@@ -1261,8 +1269,6 @@ async function buildPdf(pages,opts={}){
         pg.drawRectangle({x:mm2pt(qx-1.5),y:mm2pt(p.heightMm-(qy+q.size+1.5)),width:mm2pt(q.size+3),height:mm2pt(q.size+3),color:rgb(1,1,1)});
         for(let r=0;r<n;r++){let c=0;while(c<n){if(m.isDark(r,c)){let e=c;while(e<n&&m.isDark(r,e))e++;
           pg.drawRectangle({x:mm2pt(qx+c*cell),y:mm2pt(p.heightMm-(qy+(r+1)*cell)),width:mm2pt((e-c)*cell),height:mm2pt(cell),color:rgb(0,0,0)});c=e;}else c++;}}
-        const lw=font.widthOfTextAtSize(q.label,7);
-        pg.drawText(q.label,{x:mm2pt(qx+q.size/2)-lw/2,y:mm2pt(p.heightMm-(qy+q.size+3.4)),size:7,font,color:rgb(0.2,0.2,0.2)});
       }
     }
   }
@@ -1866,32 +1872,31 @@ function qrMatrix(text){
 }
 /* QR must never clip at the page edge, whatever the correction:
    clamp the final position so the white quiet zone (1.5mm around the
-   code) and the label below it keep at least 3mm from every page edge
-   (outside the printer's unprintable margin), and keep the whole QR
-   above the title row when the page has a title. */
+   code) keeps at least 3mm from every page edge (outside the
+   printer's unprintable margin), and keep the whole QR above the
+   title row when the page has a title. No label under the QR. */
 function clampQr(q,p,ox,oy){
-  const margin=3,quiet=1.5,labelH=4.2;
+  const margin=3,quiet=1.5;
   const minX=margin+quiet, maxX=Math.max(minX,p.widthMm-q.size-quiet-margin);
   const minY=margin+quiet;
-  let maxY=Math.max(minY,p.heightMm-q.size-labelH-margin);
-  if(q.titleY!=null) maxY=Math.min(maxY,Math.max(minY,q.titleY-q.size-labelH-1));
+  let maxY=Math.max(minY,p.heightMm-q.size-quiet-margin);
+  if(q.titleY!=null) maxY=Math.min(maxY,Math.max(minY,q.titleY-q.size-quiet-1));
   const qx=Math.min(Math.max(minX,q.x+ox),maxX);
   const qy=Math.min(Math.max(minY,q.y+oy),maxY);
   return {qx,qy};
 }
 function qrPlacements(page,p,left,right){
   const texts=page.qrPayloads||[];
-  // As large as the top margin allows: QR + quiet zone + label must fit
-  // above the title row (or 22mm on title-less append pages), capped
-  // at 24mm. Bigger modules = readable from paper.
+  // As large as the top margin allows: QR + quiet zone must fit above
+  // the title row (or 22mm on title-less append pages), capped at
+  // 24mm. Bigger modules = readable from paper.
   const titleY=page.title?titleBaselineY(p)+p.offsetY:null;
-  let size=titleY!=null?Math.min(24,Math.max(15,titleY-9.5)):22;
+  let size=titleY!=null?Math.min(24,Math.max(15,titleY-7)):22;
   if(texts.length>1) size=Math.min(size,Math.max(13,(right-left)/texts.length-4));
   const gap=2, y=1.2;
   return texts.map((text,i)=>{
     const x=holesOnLeft(page.side)?(right-size-i*(size+gap)):(left+i*(size+gap));
-    return {text,x,y,size,titleY:page.title?titleBaselineY(p)+p.offsetY:null,
-      label:"スキャン用"+(texts.length>1?` ${i+1}/${texts.length}`:"")};
+    return {text,x,y,size,titleY:page.title?titleBaselineY(p)+p.offsetY:null};
   });
 }
 function drawQrCanvas(canvas,text){
@@ -2447,7 +2452,7 @@ applyDraftToForm();
   const handled=await applyHashQr();
   if(!handled&&syncOn()&&syncConfigured()) pullSync();
 })();
-window.LedgerApp={qrPlacements,clampQr,setTorch,updateTorchButton,torchSupported,titleBaselineY,entryStartRow,headerRowIndex,carryRowIndex,capturePaperInputs,fitCellText,measureMm,buildPrintJob,browserPrint,generatePdf,markPrintedBatch,undoLastPrint,togglePrinted,lastPrintBatchCount,totalsPrinted,getState:()=>state,monthData,monthPages,profile,buildPdf,pageSvg,printedPayloads,applyPrintedPayload,buildDataPayloads,parseQrPayload,handleQrText,encodeQrPayloadText,extractQrPayloadText,currentAppUrl,applyHashQr,generateSyncCode,normalizeSyncCode,formatSyncCode,syncBlobId,encryptSyncText,decryptSyncText,mergeSyncStates,syncPullBlob,syncPushBlob,syncDeleteBlob,connectSyncCode,pushSync,pullSync};
+window.LedgerApp={qrPlacements,clampQr,capacities,paginate,pageEntryStartRow,suggestedStartRow,setTorch,updateTorchButton,torchSupported,titleBaselineY,entryStartRow,headerRowIndex,carryRowIndex,capturePaperInputs,fitCellText,measureMm,buildPrintJob,browserPrint,generatePdf,markPrintedBatch,undoLastPrint,togglePrinted,lastPrintBatchCount,totalsPrinted,getState:()=>state,monthData,monthPages,profile,buildPdf,pageSvg,printedPayloads,applyPrintedPayload,buildDataPayloads,parseQrPayload,handleQrText,encodeQrPayloadText,extractQrPayloadText,currentAppUrl,applyHashQr,generateSyncCode,normalizeSyncCode,formatSyncCode,syncBlobId,encryptSyncText,decryptSyncText,mergeSyncStates,syncPullBlob,syncPushBlob,syncDeleteBlob,connectSyncCode,pushSync,pullSync};
 </script>
 </body>
 </html>
