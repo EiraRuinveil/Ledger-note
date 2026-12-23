@@ -151,7 +151,8 @@ summary{cursor:pointer;font-weight:700}
     </select></label>
     <span id="appendInfo" class="sub" style="margin:0"></span>
     <span id="syncStatus" class="sub" style="margin:0" aria-live="polite"></span>
-    <span class="sub" id="buildStamp" style="margin:0">版 2026-12-23d</span>
+    <span class="sub" id="offsetInfo" style="margin:0"></span>
+    <span class="sub" id="buildStamp" style="margin:0">版 2026-12-23e</span>
     <span class="sub hideMobile" style="margin:0">同期オフ時はこの端末だけに保存します。</span>
   </div>
 </header>
@@ -798,6 +799,7 @@ function render(){
   bb.disabled=batchCount===0;
   bb.textContent=batchCount===0?"未印刷なし":`未印刷 ${batchCount}件・まとめて印刷`;
   $("appendInfo").textContent=`未印刷 ${unprinted}件・訂正 ${unCorr}件`+(otherUnprinted?`・他月 ${otherUnprinted}件`:"");
+  {const pp=profile(); const oi=$("offsetInfo"); if(oi) oi.textContent=`補正 上下${pp.offsetY}mm・左右${pp.offsetX}mm`;}
   if(!startRowEdited&&document.activeElement!==$("startRow")) $("startRow").value=suggestedStartRow();
   if(document.activeElement!==$("openingBalance")) $("openingBalance").value=state.openingBalance;
   const bSel=$("bindingSelect");
