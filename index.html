@@ -152,7 +152,7 @@ summary{cursor:pointer;font-weight:700}
     <span id="appendInfo" class="sub" style="margin:0"></span>
     <span id="syncStatus" class="sub" style="margin:0" aria-live="polite"></span>
     <span class="sub" id="offsetInfo" style="margin:0"></span>
-    <span class="sub" id="buildStamp" style="margin:0">版 2026-12-23i</span>
+    <span class="sub" id="buildStamp" style="margin:0">版 2026-12-23j</span>
     <span class="sub hideMobile" style="margin:0">同期オフ時はこの端末だけに保存します。</span>
   </div>
 </header>
@@ -285,6 +285,7 @@ summary{cursor:pointer;font-weight:700}
     <div class="row" style="margin-top:8px">
       <button id="cameraStart" class="grow">カメラ開始</button>
       <button id="cameraStop" class="grow" style="display:none">カメラ停止</button>
+      <button id="cameraTorch" class="grow" style="display:none">フラッシュ</button>
     </div>
     <div class="row" style="margin-top:6px">
       <button id="scanPhotoBtn" class="grow">カメラで撮る</button>
@@ -1468,9 +1469,13 @@ function printedPayloads(o){
   const entries=o.entries||[], corrections=o.corrections||[];
   const appUrl=o.appUrl!==undefined?sanitizeAppUrl(o.appUrl):currentAppUrl();
   // Budget for the JSON itself. In URL mode the final QR text is
-  // url + "#qr=" + base64url(json) (~4/3 of the JSON bytes), so shrink the
-  // JSON budget to keep the printed QR readable at ~16mm.
-  const budget=appUrl?Math.max(180,Math.min(750,Math.floor((760-appUrl.length-4)*3/4))):750;
+  // url + "#qr=" + base64url(json) (~4/3 of the JSON bytes). Keep the
+  // final QR text <= ~340 bytes so modules stay coarse enough to read
+  // from paper (a denser code was unreadable). Entry contents (e/c)
+  // are included only when they fit this small budget; with a sync
+  // code the scan pulls the latest records anyway, and ids alone are
+  // enough to mark printed entries.
+  const budget=appUrl?Math.max(140,Math.min(340,Math.floor((340-appUrl.length-4)*3/4))):340;
   const wrap=str=>encodeQrPayloadText(str,appUrl);
   const base={v:1,t:"p",m:o.month,s:o.side==="back"?"b":"f",pg:o.pg||0,r0:o.r0||0};
   const sc=normalizeSyncCode(o.syncCode!==undefined?o.syncCode:(typeof currentSyncCodeForQr==="function"?currentSyncCodeForQr():""));
@@ -1566,7 +1571,7 @@ function unpackStateCompact(o){
 }
 function dataInner(st){ return JSON.stringify(packStateCompact(st)); }
 function buildDataPayloads(st,sid,budget){
-  const chunks=chunkByBytes(dataInner(st),budget||650);
+  const chunks=chunkByBytes(dataInner(st),budget||240);
   return chunks.map((d,i)=>JSON.stringify({v:1,t:"d",sid:sid,part:i+1,parts:chunks.length,d:d}));
 }
 /* Live QR: returns fresh payloads only when the data actually changed,
@@ -1876,7 +1881,13 @@ function clampQr(q,p,ox,oy){
 }
 function qrPlacements(page,p,left,right){
   const texts=page.qrPayloads||[];
-  const size=p.firstLineMm>=26?16:13, gap=2, y=1.2;
+  // As large as the top margin allows: QR + quiet zone + label must fit
+  // above the title row (or 22mm on title-less append pages), capped
+  // at 24mm. Bigger modules = readable from paper.
+  const titleY=page.title?titleBaselineY(p)+p.offsetY:null;
+  let size=titleY!=null?Math.min(24,Math.max(15,titleY-9.5)):22;
+  if(texts.length>1) size=Math.min(size,Math.max(13,(right-left)/texts.length-4));
+  const gap=2, y=1.2;
   return texts.map((text,i)=>{
     const x=holesOnLeft(page.side)?(right-size-i*(size+gap)):(left+i*(size+gap));
     return {text,x,y,size,titleY:page.title?titleBaselineY(p)+p.offsetY:null,
@@ -2048,7 +2059,7 @@ function openQrShow(){
   captureAllInputs(); captureAppUrlFromInput(false); save();
   const sid=Math.random().toString(36).slice(2,8);
   qrInner=dataInner(state);
-  qrPayloadList=buildDataPayloads(state,sid,650);
+  qrPayloadList=buildDataPayloads(state,sid,240);
   qrIndex=0;
   $("qrModal").classList.add("open");
   showQrPart();
@@ -2057,7 +2068,7 @@ function openQrShow(){
   if(qrLiveTimer) clearInterval(qrLiveTimer);
   qrLiveTimer=setInterval(()=>{
     captureAllInputs();
-    const r=refreshDataPayloads(qrInner,state,Math.random().toString(36).slice(2,8),650);
+    const r=refreshDataPayloads(qrInner,state,Math.random().toString(36).slice(2,8),240);
     if(!r.changed) return;
     qrInner=r.inner; qrPayloadList=r.payloads;
     qrIndex=Math.min(qrIndex,qrPayloadList.length-1);
@@ -2253,6 +2264,41 @@ async function scanLoop(){
   }catch(e){}
   if(scanStream) scanTimer=setTimeout(scanLoop,280);
 }
+let torchOn=false;
+function torchTrack(){
+  if(!scanStream) return null;
+  const t=scanStream.getVideoTracks?scanStream.getVideoTracks()[0]:scanStream.getTracks()[0];
+  return t||null;
+}
+function torchSupported(track){
+  try{
+    const caps=track&&track.getCapabilities?track.getCapabilities():null;
+    return !!(caps&&caps.torch);
+  }catch(e){ return false; }
+}
+function updateTorchButton(){
+  const btn=$("cameraTorch"); if(!btn) return;
+  const track=torchTrack();
+  if(track&&torchSupported(track)){
+    btn.style.display=""; btn.disabled=false;
+    btn.textContent=torchOn?"フラッシュを消す":"フラッシュ";
+  }else if(track){
+    btn.style.display=""; btn.disabled=true;
+    btn.textContent="フラッシュ不可";
+  }else{
+    btn.style.display="none"; btn.disabled=false; btn.textContent="フラッシュ";
+  }
+}
+async function setTorch(on){
+  const track=torchTrack();
+  if(!track||!torchSupported(track)){ torchOn=false; updateTorchButton(); return false; }
+  try{
+    await track.applyConstraints({advanced:[{torch:!!on}]});
+    torchOn=!!on;
+  }catch(e){ torchOn=false; }
+  updateTorchButton();
+  return torchOn;
+}
 async function startCamera(){
   if(!navigator.mediaDevices||!navigator.mediaDevices.getUserMedia){
     scanMsg("このブラウザではカメラを使えません。「カメラで撮る」か「画像を選ぶ」を使ってください。");
@@ -2264,6 +2310,7 @@ async function startCamera(){
     video.srcObject=scanStream;video.style.display="block";
     await video.play();
     $("cameraStart").style.display="none";$("cameraStop").style.display="";
+    torchOn=false; updateTorchButton();
     scanMsg("QRをカメラに写してください。");
     scanLoop();
   }catch(e){
@@ -2273,12 +2320,16 @@ async function startCamera(){
 }
 function stopCamera(){
   if(scanTimer){clearTimeout(scanTimer);scanTimer=null;}
+  if(torchOn){ const t=torchTrack(); torchOn=false;
+    if(t&&t.applyConstraints) t.applyConstraints({advanced:[{torch:false}]}).catch(()=>{}); }
   if(scanStream){scanStream.getTracks().forEach(t=>t.stop());scanStream=null;}
+  updateTorchButton();
   const video=$("scanVideo");video.srcObject=null;video.style.display="none";
   $("cameraStart").style.display="";$("cameraStop").style.display="none";
 }
 $("cameraStart").addEventListener("click",startCamera);
 $("cameraStop").addEventListener("click",stopCamera);
+$("cameraTorch").addEventListener("click",()=>setTorch(!torchOn));
 
 
 /* ----- 記録途中（下書き）自動保存 ----- */
@@ -2396,7 +2447,7 @@ applyDraftToForm();
   const handled=await applyHashQr();
   if(!handled&&syncOn()&&syncConfigured()) pullSync();
 })();
-window.LedgerApp={qrPlacements,clampQr,titleBaselineY,entryStartRow,headerRowIndex,carryRowIndex,capturePaperInputs,fitCellText,measureMm,buildPrintJob,browserPrint,generatePdf,markPrintedBatch,undoLastPrint,togglePrinted,lastPrintBatchCount,totalsPrinted,getState:()=>state,monthData,monthPages,profile,buildPdf,pageSvg,printedPayloads,applyPrintedPayload,buildDataPayloads,parseQrPayload,handleQrText,encodeQrPayloadText,extractQrPayloadText,currentAppUrl,applyHashQr,generateSyncCode,normalizeSyncCode,formatSyncCode,syncBlobId,encryptSyncText,decryptSyncText,mergeSyncStates,syncPullBlob,syncPushBlob,syncDeleteBlob,connectSyncCode,pushSync,pullSync};
+window.LedgerApp={qrPlacements,clampQr,setTorch,updateTorchButton,torchSupported,titleBaselineY,entryStartRow,headerRowIndex,carryRowIndex,capturePaperInputs,fitCellText,measureMm,buildPrintJob,browserPrint,generatePdf,markPrintedBatch,undoLastPrint,togglePrinted,lastPrintBatchCount,totalsPrinted,getState:()=>state,monthData,monthPages,profile,buildPdf,pageSvg,printedPayloads,applyPrintedPayload,buildDataPayloads,parseQrPayload,handleQrText,encodeQrPayloadText,extractQrPayloadText,currentAppUrl,applyHashQr,generateSyncCode,normalizeSyncCode,formatSyncCode,syncBlobId,encryptSyncText,decryptSyncText,mergeSyncStates,syncPullBlob,syncPushBlob,syncDeleteBlob,connectSyncCode,pushSync,pullSync};
 </script>
 </body>
 </html>
