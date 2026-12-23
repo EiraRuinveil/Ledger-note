@@ -428,7 +428,7 @@ function sideHoleLabel(side){ return holesOnLeft(side)?"穴左":"穴右"; }
 
 const now=new Date();
 let viewYear=now.getFullYear(), viewMonth=now.getMonth()+1;
-let previewSide="front", previewPage=0, editingId=null;
+let previewSide="front", previewPage=0, editingId=null, startRowEdited=false;
 const monthKey=(y,m)=>y+"-"+String(m).padStart(2,"0");
 const entryMonth=e=>e.date.slice(0,7);
 const signed=e=>e.type==="income"?e.amount:-e.amount;
@@ -769,7 +769,7 @@ function suggestedStartRow(){
 }
 function render(){
   const md=monthData(), p=profile(), {map}=balanceMap();
-  $("titleInput").value=state.titleTemplate;
+  if(document.activeElement!==$("titleInput")) $("titleInput").value=state.titleTemplate;
   $("monthLabel").textContent=`${viewYear}年${viewMonth}月`;
   const cb=$("confirmBtn");
   cb.textContent=md.confirmed?"確定済み（押すと解除）":"月を確定";
@@ -788,8 +788,8 @@ function render(){
   bb.disabled=batchCount===0;
   bb.textContent=batchCount===0?"未印刷なし":`未印刷 ${batchCount}件・まとめて印刷`;
   $("appendInfo").textContent=`未印刷 ${unprinted}件・訂正 ${unCorr}件`+(otherUnprinted?`・他月 ${otherUnprinted}件`:"");
-  if(document.activeElement!==$("startRow")) $("startRow").value=suggestedStartRow();
-  $("openingBalance").value=state.openingBalance;
+  if(!startRowEdited&&document.activeElement!==$("startRow")) $("startRow").value=suggestedStartRow();
+  if(document.activeElement!==$("openingBalance")) $("openingBalance").value=state.openingBalance;
   const bSel=$("bindingSelect");
   if(bSel&&document.activeElement!==bSel) bSel.value=state.binding||"left";
   const ss=$("startSide");
@@ -809,6 +809,8 @@ function render(){
   // category select keep selection
   const type=$("fType").value, cur=$("fCategory").value;
   $("fCategory").innerHTML=state.categories[type].map(c=>`<option ${c===cur?"selected":""}>${esc(c)}</option>`).join("");
+  if(cur&&!state.categories[type].includes(cur)&&state.categories[type].length)
+    $("fCategory").value=state.categories[type][0];
   // entries + corrections interleaved by date
   const rows=[];
   for(const e of md.entries) rows.push({kind:"entry",date:e.date,seq:e.seq||0,e});
@@ -831,13 +833,14 @@ function render(){
 }
 function renderCategories(){
   const sel=$("categorySet");
-  if(sel){
+  if(sel&&document.activeElement!==sel){
     const opts=Object.entries(CATEGORY_SETS).map(([id,set])=>
       `<option value="${id}" ${state.categorySetId===id?"selected":""}>${esc(set.name)}</option>`).join("");
     sel.innerHTML=opts+(state.categorySetId==="custom"?'<option value="custom" selected>カスタム</option>':"");
   }
   for(const type of ["income","expense"]){
     const el=$(type==="income"?"catIncome":"catExpense");
+    if(el.contains(document.activeElement)) continue; // typing a rename: keep focus/caret
     el.innerHTML=state.categories[type].map((c,i)=>
       `<div class="row"><input value="${esc(c)}" data-cat="${type}:${i}"><button class="iconbtn" data-catup="${type}:${i}">↑</button><button class="iconbtn" data-catdown="${type}:${i}">↓</button><button class="iconbtn" data-catdel="${type}:${i}">×</button></div>`).join("");
   }
@@ -850,9 +853,69 @@ const PAPER_FIELDS=[
 ];
 function renderPaper(){
   const p=profile();
-  $("profileSelect").innerHTML=state.profiles.map(pr=>`<option value="${pr.id}" ${pr.id===p.id?"selected":""}>${esc(pr.name)}</option>`).join("");
-  $("paperGrid").innerHTML=PAPER_FIELDS.map(([k,label,step])=>
+  if(document.activeElement!==$("profileSelect"))
+    $("profileSelect").innerHTML=state.profiles.map(pr=>`<option value="${pr.id}" ${pr.id===p.id?"selected":""}>${esc(pr.name)}</option>`).join("");
+  // Never rebuild the grid while typing in it: replacing the inputs
+  // would drop focus/caret and discard a not-yet-committed value.
+  const grid=$("paperGrid");
+  if(grid.contains(document.activeElement)){
+    grid.querySelectorAll("[data-paper]").forEach(el=>{
+      if(el!==document.activeElement) el.value=p[el.dataset.paper];
+    });
+    return;
+  }
+  grid.innerHTML=PAPER_FIELDS.map(([k,label,step])=>
     `<label>${label}<input type="number" step="${step}" data-paper="${k}" value="${p[k]}"></label>`).join("");
+}
+/* Read paper-setting inputs straight from the DOM into the active
+   profile. Called before printing/exporting so a typed value applies
+   even if no change/blur event ever fired for it. Empty or partial
+   input ("", "-", ".") is ignored rather than stored as 0/NaN. */
+function capturePaperInputs(){
+  const p=profile(); let changed=false;
+  document.querySelectorAll("[data-paper]").forEach(el=>{
+    const raw=String(el.value).trim();
+    if(raw===""||raw==="-"||raw===".") return;
+    const v=Number(raw);
+    if(Number.isFinite(v)&&p[el.dataset.paper]!==v){ p[el.dataset.paper]=v; changed=true; }
+  });
+  if(changed) save();
+  return changed;
+}
+
+/* Capture every typed-but-uncommitted DOM value into state. Called
+   before printing / JSON export / QR / sync push and before a sync
+   pull merges, so the latest typed values always win and are never
+   wiped by a re-render. Only saves when something actually changed. */
+function captureAllInputs(){
+  let changed=capturePaperInputs();
+  const t=$("titleInput");
+  if(t&&state.titleTemplate!==t.value){ state.titleTemplate=t.value; changed=true; }
+  const ob=$("openingBalance");
+  if(ob){ const raw=String(ob.value).trim();
+    if(raw!==""&&raw!=="-"){ const v=Math.round(Number(raw));
+      if(Number.isFinite(v)&&state.openingBalance!==v){ state.openingBalance=v; changed=true; } } }
+  document.querySelectorAll("[data-cat]").forEach(el=>{
+    const [type,i]=el.dataset.cat.split(":"); const idx=Number(i);
+    const old=state.categories[type][idx]; const name=el.value;
+    if(old===undefined||!name.trim()||name===old) return;
+    state.categories[type][idx]=name; state.categorySetId="custom";
+    for(const e of state.entries) if(e.type===type&&e.category===old) e.category=name;
+    if($("fCategory").value===old) $("fCategory").value=name;
+    changed=true;
+  });
+  const bs=$("bindingSelect");
+  if(bs){ const b=bs.value==="right"?"right":"left";
+    if(state.binding!==b){ state.binding=b; changed=true; } }
+  const ps=$("profileSelect");
+  if(ps&&ps.value&&ps.value!==state.activeProfileId&&state.profiles.some(x=>x.id===ps.value)){
+    state.activeProfileId=ps.value; changed=true;
+  }
+  const draftBefore=JSON.stringify(sanitizeDraft(state.draft));
+  captureDraftFromForm();
+  if(JSON.stringify(sanitizeDraft(state.draft))!==draftBefore) changed=true;
+  if(changed){ state.updatedAt=Date.now(); save(); }
+  return changed;
 }
 
 /* ---------- events ---------- */
@@ -930,6 +993,39 @@ document.addEventListener("click",ev=>{
   catOp("catup",(t,i)=>{ if(i>0){[state.categories[t][i-1],state.categories[t][i]]=[state.categories[t][i],state.categories[t][i-1]];state.categorySetId="custom";} });
   catOp("catdown",(t,i)=>{ const a=state.categories[t]; if(i<a.length-1){[a[i+1],a[i]]=[a[i],a[i+1]];state.categorySetId="custom";} });
 });
+document.addEventListener("input",ev=>{
+  const el=ev.target;
+  if(el.id==="titleInput"){
+    if(state.titleTemplate!==el.value){ state.titleTemplate=el.value; save(); render(); }
+    return;
+  }
+  if(el.id==="openingBalance"){
+    const raw=String(el.value).trim();
+    if(raw===""||raw==="-") return; // still typing
+    const v=Math.round(Number(raw));
+    if(Number.isFinite(v)&&state.openingBalance!==v){ state.openingBalance=v; save(); render(); }
+    return;
+  }
+  if(el.id==="startRow"){ startRowEdited=true; return; }
+  if(el.dataset&&el.dataset.cat){
+    const [type,i]=el.dataset.cat.split(":"); const idx=Number(i);
+    const old=state.categories[type][idx]; const name=el.value;
+    if(old===undefined||!name.trim()||name===old) return;
+    state.categories[type][idx]=name; state.categorySetId="custom";
+    for(const e of state.entries) if(e.type===type&&e.category===old) e.category=name;
+    if($("fCategory").value===old) $("fCategory").value=name;
+    save(); render(); // renderCategories skips the list being typed in
+    return;
+  }
+  if(el.dataset&&el.dataset.paper){
+    const raw=String(el.value).trim();
+    if(raw===""||raw==="-"||raw===".") return; // still typing
+    const v=Number(raw);
+    if(!Number.isFinite(v)) return;
+    profile()[el.dataset.paper]=v;
+    save(); render(); // renderPaper skips the grid while it has focus
+  }
+});
 document.addEventListener("change",ev=>{
   const el=ev.target;
   if(el.dataset&&el.dataset.cat){
@@ -940,10 +1036,12 @@ document.addEventListener("change",ev=>{
     save(); render();
   }
   if(el.dataset&&el.dataset.paper){
-    const p=profile(); p[el.dataset.paper]=Number(el.value); save(); render();
+    capturePaperInputs(); render();
   }
 });
 $("undoPrintBtn").addEventListener("click",()=>{ const n=undoLastPrint(); if(n){ save(); render(); toast(`直前の印刷を取り消しました（${n}件を未印刷に戻しました）。`); } });
+for(const [inputId,btnId] of [["newCatIncome","addCatIncome"],["newCatExpense","addCatExpense"],["syncCodeInput","syncConnectBtn"]])
+  $(inputId).addEventListener("keydown",e=>{ if(e.key==="Enter"){ e.preventDefault(); $(btnId).click(); } });
 $("addCatIncome").addEventListener("click",()=>{const v=$("newCatIncome").value.trim();if(v){state.categories.income.push(v);state.categorySetId="custom";$("newCatIncome").value="";save();render();}});
 $("addCatExpense").addEventListener("click",()=>{const v=$("newCatExpense").value.trim();if(v){state.categories.expense.push(v);state.categorySetId="custom";$("newCatExpense").value="";save();render();}});
 $("categorySet").addEventListener("change",e=>{
@@ -957,8 +1055,8 @@ $("categorySet").addEventListener("change",e=>{
 $("openingBalance").addEventListener("change",e=>{state.openingBalance=Math.round(Number(e.target.value)||0);save();render();});
 $("titleInput").addEventListener("change",e=>{state.titleTemplate=e.target.value;save();render();});
 function captureAppUrlFromInput(){ return true; }
-$("prevMonth").addEventListener("click",()=>{viewMonth--;if(viewMonth<1){viewMonth=12;viewYear--;}previewPage=0;initFormDate();render();applyDraftToForm();});
-$("nextMonth").addEventListener("click",()=>{viewMonth++;if(viewMonth>12){viewMonth=1;viewYear++;}previewPage=0;initFormDate();render();applyDraftToForm();});
+$("prevMonth").addEventListener("click",()=>{viewMonth--;if(viewMonth<1){viewMonth=12;viewYear--;}previewPage=0;startRowEdited=false;initFormDate();render();applyDraftToForm();});
+$("nextMonth").addEventListener("click",()=>{viewMonth++;if(viewMonth>12){viewMonth=1;viewYear++;}previewPage=0;startRowEdited=false;initFormDate();render();applyDraftToForm();});
 $("confirmBtn").addEventListener("click",()=>{
   const key=monthKey(viewYear,viewMonth);
   if(state.confirmedMonths[key]) delete state.confirmedMonths[key];
@@ -970,9 +1068,10 @@ $("sideFront").addEventListener("click",()=>{previewSide="front";render();});
 $("sideBack").addEventListener("click",()=>{previewSide="back";render();});
 $("pagePrev").addEventListener("click",()=>{previewPage=Math.max(0,previewPage-1);render();});
 $("pageNext").addEventListener("click",()=>{previewPage++;render();});
-$("profileSelect").addEventListener("change",e=>{state.activeProfileId=e.target.value;save();render();});
+$("profileSelect").addEventListener("change",e=>{capturePaperInputs();state.activeProfileId=e.target.value;save();render();});
 $("bindingSelect").addEventListener("change",e=>{state.binding=e.target.value==="right"?"right":"left";save();render();});
 $("saveProfile").addEventListener("click",()=>{
+  capturePaperInputs();
   const name=prompt("プロファイル名",profile().name+"（コピー）"); if(!name) return;
   const copy={...profile(),id:uid(),name,builtin:false};
   state.profiles.push(copy); state.activeProfileId=copy.id; save(); render();
@@ -990,7 +1089,8 @@ $("resetProfile").addEventListener("click",()=>{
   save(); render(); toast("初期値に戻しました。");
 });
 function exportJsonFile(){
-  captureDraftFromForm(); captureAppUrlFromInput(false); save();
+  captureAllInputs();
+  captureAppUrlFromInput(false); save();
   download(new Blob([JSON.stringify(state,null,2)],{type:"application/json"}),"ledger-note-backup.json");
   toast("JSONを保存しました。");
 }
@@ -1115,6 +1215,7 @@ function printFallback(pages,opts={}){
    share this so both produce identical pages. applyPrinted marks the
    printed state (and records the batch for undo); alignment marks none. */
 function buildPrintJob(kind){
+  captureAllInputs(); // typed-but-uncommitted values must apply
   captureAppUrlFromInput(false); save();
   const p=profile(), md=monthData();
   const startRow=Math.max(0,Math.min(p.rows-1,(Number($("startRow").value)||1)-1));
@@ -1706,10 +1807,13 @@ function scheduleSyncPush(){
   syncTimer=setTimeout(()=>{ syncTimer=null; pushSync(); },2000);
 }
 async function pushSync(){
-  if(!syncOn()||!syncConfigured()||syncBusy) return false;
+  if(!syncOn()||!syncConfigured()) return false;
+  if(syncBusy){ scheduleSyncPush(); return false; } // retry after current push
+  captureAllInputs();
+  if(syncTimer){ clearTimeout(syncTimer); syncTimer=null; }
+  const pushStartedAt=state.updatedAt;
   syncBusy=true; setSyncStatus("同期中…");
   try{
-    captureDraftFromForm();
     localStorage.setItem(LS_KEY,JSON.stringify(state));
     await syncPushBlob(syncCfg(),syncStore.code,syncPayloadText(state,syncStore.deviceId));
     syncStore.lastSyncAt=Date.now(); saveSyncStore();
@@ -1718,10 +1822,13 @@ async function pushSync(){
   }catch(e){
     setSyncStatus("同期できませんでした");
     return false;
-  }finally{ syncBusy=false; }
+  }finally{ syncBusy=false;
+    if(state.updatedAt>pushStartedAt) scheduleSyncPush(); // changed while pushing
+  }
 }
 async function pullSync(){
   if(!syncOn()||!syncConfigured()) return false;
+  captureAllInputs(); // just-typed local values must not be overwritten by merge
   setSyncStatus("同期中…");
   syncPulling=true;
   try{
@@ -1731,11 +1838,12 @@ async function pullSync(){
       return pushSync();
     }
     const remote=parseSyncPayloadText(text);
-    captureDraftFromForm();
+    captureAllInputs(); // typed during the fetch counts as the newest local change
     mergeSyncStates(state,remote.state);
     normalizeState();
     localStorage.setItem(LS_KEY,JSON.stringify(state));
-    render(); if(!editingId) applyDraftToForm();
+    render();
+    if(!editingId&&!$("entryForm").contains(document.activeElement)) applyDraftToForm();
     syncStore.lastSyncAt=Date.now(); saveSyncStore();
     setSyncStatus("同期済み "+syncTimeLabel(syncStore.lastSyncAt));
     queueMicrotask(()=>scheduleSyncPush()); // publish merged union back
@@ -1812,7 +1920,7 @@ function showQrPart(){
   $("qrPartLabel").textContent=ok?`${qrIndex+1} / ${qrPayloadList.length}・自動更新`:"QRを作れませんでした（通信を確認してください）";
 }
 function openQrShow(){
-  captureDraftFromForm(); captureAppUrlFromInput(false); save();
+  captureAllInputs(); captureAppUrlFromInput(false); save();
   const sid=Math.random().toString(36).slice(2,8);
   qrInner=dataInner(state);
   qrPayloadList=buildDataPayloads(state,sid,650);
@@ -1823,7 +1931,7 @@ function openQrShow(){
   // (typing, other tab, import) — no re-issue button press needed.
   if(qrLiveTimer) clearInterval(qrLiveTimer);
   qrLiveTimer=setInterval(()=>{
-    captureDraftFromForm();
+    captureAllInputs();
     const r=refreshDataPayloads(qrInner,state,Math.random().toString(36).slice(2,8),650);
     if(!r.changed) return;
     qrInner=r.inner; qrPayloadList=r.payloads;
@@ -2103,7 +2211,7 @@ window.addEventListener("storage",e=>{
   if(e.key!==LS_KEY||!e.newValue) return;
   try{ state={...defaultState(),...JSON.parse(e.newValue)}; }catch(err){ return; }
   normalizeState(); render();
-  if(!editingId) applyDraftToForm();
+  if(!editingId&&!$("entryForm").contains(document.activeElement)) applyDraftToForm();
   scheduleSyncPush();
 });
 $("clearDraft").addEventListener("click",()=>{
@@ -2149,7 +2257,7 @@ applyDraftToForm();
   const handled=await applyHashQr();
   if(!handled&&syncOn()&&syncConfigured()) pullSync();
 })();
-window.LedgerApp={fitCellText,measureMm,buildPrintJob,browserPrint,generatePdf,markPrintedBatch,undoLastPrint,togglePrinted,lastPrintBatchCount,totalsPrinted,getState:()=>state,monthData,monthPages,profile,buildPdf,pageSvg,printedPayloads,applyPrintedPayload,buildDataPayloads,parseQrPayload,handleQrText,encodeQrPayloadText,extractQrPayloadText,currentAppUrl,applyHashQr,generateSyncCode,normalizeSyncCode,formatSyncCode,syncBlobId,encryptSyncText,decryptSyncText,mergeSyncStates,syncPullBlob,syncPushBlob,connectSyncCode,pushSync,pullSync};
+window.LedgerApp={capturePaperInputs,fitCellText,measureMm,buildPrintJob,browserPrint,generatePdf,markPrintedBatch,undoLastPrint,togglePrinted,lastPrintBatchCount,totalsPrinted,getState:()=>state,monthData,monthPages,profile,buildPdf,pageSvg,printedPayloads,applyPrintedPayload,buildDataPayloads,parseQrPayload,handleQrText,encodeQrPayloadText,extractQrPayloadText,currentAppUrl,applyHashQr,generateSyncCode,normalizeSyncCode,formatSyncCode,syncBlobId,encryptSyncText,decryptSyncText,mergeSyncStates,syncPullBlob,syncPushBlob,connectSyncCode,pushSync,pullSync};
 </script>
 </body>
 </html>
