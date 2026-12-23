@@ -40,6 +40,8 @@ th,td{border-bottom:1px solid #e5e5e0;padding:5px 4px;text-align:left;vertical-a
 td.num,th.num{text-align:right;white-space:nowrap}
 .badge{display:inline-block;font-size:11px;border:1px solid #aaa;border-radius:8px;padding:0 6px;color:var(--mut)}
 .badge.printed{color:var(--ok);border-color:var(--ok)}
+button.badge{cursor:pointer;background:#fff;color:var(--mut);padding:2px 8px;min-height:26px}
+button.badge.printed{color:var(--ok)}
 tr.correction td{background:#fff8e6}
 .small{font-size:12px;color:var(--mut)}
 .warn{color:var(--red);font-size:12px}
@@ -126,6 +128,8 @@ summary{cursor:pointer;font-weight:700}
       <option value="align">位置合わせテスト</option>
     </select>
     <button id="pdfBtn" class="primary growBtn">PDF作成</button>
+    <button id="browserPrintBtn" class="growBtn">ブラウザ印刷</button>
+    <button id="undoPrintBtn" class="growBtn" disabled>直前の印刷を取り消す</button>
     <button id="exportJsonTop" class="growBtn">JSON保存</button>
     <button id="scanBtn" class="growBtn">スキャン</button>
     <button id="qrShowBtn" class="growBtn">QRで渡す</button>
@@ -227,10 +231,11 @@ summary{cursor:pointer;font-weight:700}
     <summary>印刷のしかた・バックアップ</summary>
     <ul class="small" style="line-height:1.7;padding-left:18px">
       <li>横罫は紙の罫線を使い、文字と縦の区切り線だけを印刷します。</li>
-      <li>PDFは Adobe Acrobat で「実際のサイズ」を選ぶ方法がおすすめです。ブラウザ印刷では倍率100%など「実際のサイズ」に近い設定を選んでください。</li>
+      <li>「PDF作成」は Adobe Acrobat で「実際のサイズ」を選ぶ方法がおすすめです。「ブラウザ印刷」は倍率100%など「実際のサイズ」に近い設定を選んでください。</li>
+      <li>間違って印刷済みになったら、記録の「印刷済」をタップするか、「直前の印刷を取り消す」で戻せます。</li>
       <li id="loadingGuideText">手動両面：<b>表</b>は穴を右、<b>裏</b>は穴を左にして差してください。仕上がりは表が穴左、裏が穴右になります。</li>
       <li>月を確定するまでは月計・次月繰越は印刷されません。確定後に「確定合計のみ」で合計だけ後から足せます。確定後に記録を直すと未確定に戻ります。</li>
-      <li>印刷済みの記録を直すと、差額の訂正行が作られます。「訂正行」PDFで空き行へ印刷してください。</li>
+      <li>印刷済みの記録を直すと、差額の訂正行が作られます。「訂正行」で空き行へ印刷してください。</li>
     </ul>
     <div class="row">
       <button id="exportJson">JSON保存</button><button id="scanBtn2">スキャン</button><button id="qrShowBtn2">QRで渡す</button>
@@ -375,7 +380,7 @@ function defaultState(){
       income:[...CATEGORY_SETS.general.income],
       expense:[...CATEGORY_SETS.general.expense]
     },
-    entries:[], corrections:[], confirmedMonths:{},
+    entries:[], corrections:[], confirmedMonths:{}, totalsPrintedMonths:{}, lastPrintBatch:null,
     profiles:presetProfiles(), activeProfileId:"a4-30-7mm", seq:0, draft:null, draftUpdatedAt:0, updatedAt:0, appUrl:"", loadingGuide:"generic", binding:"left"
   };
 }
@@ -394,6 +399,8 @@ function normalizeState(){
   if(!Array.isArray(state.entries)) state.entries=[];
   if(!Array.isArray(state.corrections)) state.corrections=[];
   if(!state.confirmedMonths) state.confirmedMonths={};
+  if(!state.totalsPrintedMonths||typeof state.totalsPrintedMonths!=="object") state.totalsPrintedMonths={};
+  if(state.lastPrintBatch&&typeof state.lastPrintBatch!=="object") state.lastPrintBatch=null;
   if(!state.profiles||!state.profiles.length){state.profiles=presetProfiles();state.activeProfileId="a4-30-7mm";}
   if(!state.categories) state.categories={income:[...CATEGORY_SETS.general.income],expense:[...CATEGORY_SETS.general.expense]};
   state.appUrl=sanitizeAppUrl(state.appUrl);
@@ -695,6 +702,60 @@ function pageSvg(page,opts={}){
   return s;
 }
 
+
+/* ---------- printed state / undo ---------- */
+function totalsPrinted(key){ return Number((state.totalsPrintedMonths||{})[key])>0; }
+function batchStamp(b){ return b?Math.max(Number(b.at)||0,Number(b.undoneAt)||0):0; }
+function lastPrintBatchCount(){
+  const b=state.lastPrintBatch; if(!b||b.undoneAt) return 0;
+  let n=0;
+  for(const id of b.entryIds||[]){ const e=state.entries.find(x=>x.id===id); if(e&&e.printed) n++; }
+  for(const id of b.correctionIds||[]){ const c=state.corrections.find(x=>x.id===id); if(c&&c.printed) n++; }
+  if(b.totalsMonth&&totalsPrinted(b.totalsMonth)) n++;
+  return n;
+}
+/* Mark newly printed items and remember the batch so it can be undone. */
+function markPrintedBatch(entryObjs,corrObjs,totalsMonth){
+  const now=Date.now(), entryIds=[], correctionIds=[], seen=new Set();
+  for(const o of entryObjs||[]){
+    const t=o&&state.entries.find(x=>x.id===o.id);
+    if(t&&!t.printed&&!seen.has(t.id)){ seen.add(t.id); t.printed=true; t.updatedAt=now; entryIds.push(t.id); }
+  }
+  for(const o of corrObjs||[]){
+    const t=o&&state.corrections.find(x=>x.id===o.id);
+    if(t&&!t.printed&&!seen.has(t.id)){ seen.add(t.id); t.printed=true; t.updatedAt=now; correctionIds.push(t.id); }
+  }
+  let tm=null;
+  if(totalsMonth&&!totalsPrinted(totalsMonth)){ state.totalsPrintedMonths[totalsMonth]=now; tm=totalsMonth; }
+  if(entryIds.length||correctionIds.length||tm)
+    state.lastPrintBatch={at:now,entryIds,correctionIds,totalsMonth:tm};
+  return entryIds.length+correctionIds.length+(tm?1:0);
+}
+function undoLastPrint(){
+  const b=state.lastPrintBatch; if(!b||b.undoneAt) return 0;
+  const now=Date.now(); let n=0;
+  for(const id of b.entryIds||[]){
+    const e=state.entries.find(x=>x.id===id);
+    if(e&&e.printed){ e.printed=false; delete e.printedInfo; e.updatedAt=now; n++; }
+  }
+  for(const id of b.correctionIds||[]){
+    const c=state.corrections.find(x=>x.id===id);
+    if(c&&c.printed){ c.printed=false; delete c.printedInfo; c.updatedAt=now; n++; }
+  }
+  if(b.totalsMonth&&totalsPrinted(b.totalsMonth)){ state.totalsPrintedMonths[b.totalsMonth]=-now; n++; }
+  b.undoneAt=now;
+  return n;
+}
+function togglePrinted(kind,id){
+  const o=kind==="corr"?state.corrections.find(x=>x.id===id):state.entries.find(x=>x.id===id);
+  if(!o) return;
+  o.printed=!o.printed;
+  if(!o.printed) delete o.printedInfo;
+  o.updatedAt=Date.now();
+  save(); render();
+  toast(o.printed?"印刷済みにしました。":"未印刷に戻しました。");
+}
+
 /* ---------- render UI ---------- */
 const $=id=>document.getElementById(id);
 function toast(msg){const t=$("toast");t.textContent=msg;t.style.display="block";setTimeout(()=>t.style.display="none",3200);}
@@ -722,6 +783,7 @@ function render(){
   const batchCount=unprinted+unCorr;
   const otherUnprinted=state.entries.filter(e=>!e.printed&&entryMonth(e)!==md.key).length
     +state.corrections.filter(c=>!c.printed&&entryMonth(c)!==md.key).length;
+  const ub=$("undoPrintBtn"); if(ub) ub.disabled=lastPrintBatchCount()===0;
   const bb=$("batchPrintBtn");
   bb.disabled=batchCount===0;
   bb.textContent=batchCount===0?"未印刷なし":`未印刷 ${batchCount}件・まとめて印刷`;
@@ -753,9 +815,9 @@ function render(){
   for(const c of state.corrections.filter(c=>entryMonth(c)===md.key)) rows.push({kind:"corr",date:c.date,seq:c.seq||0,c});
   rows.sort((a,b)=>a.date<b.date?-1:a.date>b.date?1:a.seq-b.seq);
   $("entryBody").innerHTML=rows.map(r=>{
-    if(r.kind==="corr"){const c=r.c;return `<tr class="correction"><td>${c.date.slice(5).replace("-","/")}</td><td>訂正</td><td>${esc(c.content)} <span class="badge ${c.printed?"printed":""}">${c.printed?"印刷済":"未印刷"}</span></td><td class="num">${c.delta>0?yen(c.delta):""}</td><td class="num">${c.delta<0?yen(-c.delta):""}</td><td class="num"></td><td><button class="iconbtn" data-delcorr="${c.id}">削除</button></td></tr>`;}
+    if(r.kind==="corr"){const c=r.c;return `<tr class="correction"><td>${c.date.slice(5).replace("-","/")}</td><td>訂正</td><td>${esc(c.content)} <button type="button" class="badge ${c.printed?"printed":""}" data-toggle-printed="corr:${c.id}" title="タップで切り替え">${c.printed?"印刷済":"未印刷"}</button></td><td class="num">${c.delta>0?yen(c.delta):""}</td><td class="num">${c.delta<0?yen(-c.delta):""}</td><td class="num"></td><td><button class="iconbtn" data-delcorr="${c.id}">削除</button></td></tr>`;}
     const e=r.e;
-    return `<tr><td>${e.date.slice(5).replace("-","/")}</td><td>${esc(e.category)}</td><td>${esc(displayContent(e))} <span class="badge ${e.printed?"printed":""}">${e.printed?"印刷済":"未印刷"}</span></td><td class="num">${e.type==="income"?yen(e.amount):""}</td><td class="num">${e.type==="expense"?yen(e.amount):""}</td><td class="num">${yen(map[e.id])}</td><td style="white-space:nowrap"><button class="iconbtn" data-edit="${e.id}">編集</button> <button class="iconbtn" data-del="${e.id}">削除</button></td></tr>`;
+    return `<tr><td>${e.date.slice(5).replace("-","/")}</td><td>${esc(e.category)}</td><td>${esc(displayContent(e))} <button type="button" class="badge ${e.printed?"printed":""}" data-toggle-printed="entry:${e.id}" title="タップで切り替え">${e.printed?"印刷済":"未印刷"}</button></td><td class="num">${e.type==="income"?yen(e.amount):""}</td><td class="num">${e.type==="expense"?yen(e.amount):""}</td><td class="num">${yen(map[e.id])}</td><td style="white-space:nowrap"><button class="iconbtn" data-edit="${e.id}">編集</button> <button class="iconbtn" data-del="${e.id}">削除</button></td></tr>`;
   }).join("");
   $("emptyMsg").style.display=rows.length?"none":"block";
   renderCategories(); renderPaper(); renderSync();
@@ -843,6 +905,7 @@ function initFormDate(){
 }
 document.addEventListener("click",ev=>{
   const b=ev.target.closest("button"); if(!b) return;
+  if(b.dataset.togglePrinted){ const [kind,id]=b.dataset.togglePrinted.split(/:(.+)/); togglePrinted(kind,id); return; }
   if(b.dataset.edit){
     const e=state.entries.find(x=>x.id===b.dataset.edit); if(!e) return;
     editingId=e.id;$("fDate").value=e.date;$("fType").value=e.type;render();
@@ -880,6 +943,7 @@ document.addEventListener("change",ev=>{
     const p=profile(); p[el.dataset.paper]=Number(el.value); save(); render();
   }
 });
+$("undoPrintBtn").addEventListener("click",()=>{ const n=undoLastPrint(); if(n){ save(); render(); toast(`直前の印刷を取り消しました（${n}件を未印刷に戻しました）。`); } });
 $("addCatIncome").addEventListener("click",()=>{const v=$("newCatIncome").value.trim();if(v){state.categories.income.push(v);state.categorySetId="custom";$("newCatIncome").value="";save();render();}});
 $("addCatExpense").addEventListener("click",()=>{const v=$("newCatExpense").value.trim();if(v){state.categories.expense.push(v);state.categorySetId="custom";$("newCatExpense").value="";save();render();}});
 $("categorySet").addEventListener("change",e=>{
@@ -1035,21 +1099,27 @@ async function buildPdf(pages,opts={}){
   }
   return await doc.save();
 }
-function printFallback(pages,opts={}){
+function renderPrintPages(pages,opts={}){
   const p=profile();
   let style=document.getElementById("pageStyle");
   if(!style){style=document.createElement("style");style.id="pageStyle";document.head.appendChild(style);}
   style.textContent=`@page{size:${p.widthMm}mm ${p.heightMm}mm;margin:0}`;
   $("printArea").innerHTML=pages.map(pg=>`<div class="ppage">${pageSvg(pg,{printSize:true,align:opts.align})}</div>`).join("");
+}
+function printFallback(pages,opts={}){
+  renderPrintPages(pages,opts);
   toast("PDFを作れなかったため印刷画面を開きます（位置がずれる場合があります）。");
   setTimeout(()=>window.print(),300);
 }
-async function generatePdf(kind){
+/* Build the pages for a print kind once; PDF export and browser print
+   share this so both produce identical pages. applyPrinted marks the
+   printed state (and records the batch for undo); alignment marks none. */
+function buildPrintJob(kind){
   captureAppUrlFromInput(false); save();
   const p=profile(), md=monthData();
   const startRow=Math.max(0,Math.min(p.rows-1,(Number($("startRow").value)||1)-1));
   const startSide=$("startSide").value;
-  let pages=[],align=false,markPrinted=null,filename="ledger-note.pdf";
+  let pages=[],align=false,applyPrinted=null,filename="ledger-note.pdf";
   if(kind==="align"){
     align=true;filename="ledger-note-alignment-test.pdf";
     pages=[{side:"front",rows:[],totals:[],title:"",header:false,carry:null},
@@ -1058,21 +1128,22 @@ async function generatePdf(kind){
     const all=monthPages(startSide);
     pages=kind==="all"?all:[all[Math.min(previewPage,all.length-1)]];
     filename=`ledger-note-${md.key}.pdf`;
-    markPrinted=()=>pages.forEach(pg=>(pg.entries||[]).forEach(e=>{const t=state.entries.find(x=>x.id===e.id);if(t){t.printed=true;t.updatedAt=Date.now();}}));
+    applyPrinted=()=>markPrintedBatch(pages.flatMap(pg=>pg.entries||[]),[],null);
   }else if(kind==="totals"){
-    if(!md.confirmed){toast("先に月を確定してください。");return;}
+    if(!md.confirmed){toast("先に月を確定してください。");return null;}
     const all=monthPages(startSide); const last=all[all.length-1];
     pages=[{...last,rows:[],title:"",header:false,carry:null,
       qrPayloads:printedPayloads({month:md.key,side:last.side,pg:all.length-1,r0:p.topBlank,entries:[],corrections:[],totals:true})}];
     filename=`ledger-note-${md.key}-totals.pdf`;
+    applyPrinted=()=>markPrintedBatch([],[],md.key);
   }else if(kind==="append"){
     const items=md.entries.filter(e=>!e.printed).map(e=>({cells:entryCells(e,balanceMap().map[e.id]),ref:e}));
-    if(!items.length){toast("未印刷の記録がありません。");return;}
-    if(startRow+items.length>p.rows&&!confirm(`このページに収まりません（${items.length}件）。次のページへ続けて印刷しますか？`)) return;
+    if(!items.length){toast("未印刷の記録がありません。");return null;}
+    if(startRow+items.length>p.rows&&!confirm(`このページに収まりません（${items.length}件）。次のページへ続けて印刷しますか？`)) return null;
     pages=flowPages(items,startRow,startSide,"append");
     pages.forEach((pg,pi)=>{pg.qrPayloads=printedPayloads({month:md.key,side:pg.side,pg:pi,r0:pg.rows.length?pg.rows[0].rowIndex:startRow,entries:pg.items||[],corrections:[]});});
     filename=`ledger-note-${md.key}-append.pdf`;
-    markPrinted=()=>items.forEach(it=>{const t=state.entries.find(x=>x.id===it.ref.id);if(t){t.printed=true;t.updatedAt=Date.now();}});
+    applyPrinted=()=>markPrintedBatch(items.map(it=>it.ref),[],null);
   }else if(kind==="batch"){
     const {map}=balanceMap();
     const items=[
@@ -1080,8 +1151,8 @@ async function generatePdf(kind){
       ...state.corrections.filter(c=>!c.printed&&entryMonth(c)===md.key)
         .map(c=>({cells:correctionCells(c),ref:c,isCorr:true,date:c.date,seq:c.seq||0}))
     ].sort((a,b)=>a.date<b.date?-1:a.date>b.date?1:a.seq-b.seq);
-    if(!items.length){toast("未印刷の記録がありません。");return;}
-    if(startRow+items.length>p.rows&&!confirm(`このページに収まりません（${items.length}件）。次のページへ続けて印刷しますか？`)) return;
+    if(!items.length){toast("未印刷の記録がありません。");return null;}
+    if(startRow+items.length>p.rows&&!confirm(`このページに収まりません（${items.length}件）。次のページへ続けて印刷しますか？`)) return null;
     pages=flowPages(items,startRow,startSide,"append");
     pages.forEach((pg,pi)=>{
       const objs=pg.itemObjs||[];
@@ -1092,28 +1163,42 @@ async function generatePdf(kind){
         allEntries:state.entries});
     });
     filename=`ledger-note-${md.key}-append.pdf`;
-    markPrinted=()=>items.forEach(it=>{it.ref.printed=true;it.ref.updatedAt=Date.now();});
+    applyPrinted=()=>markPrintedBatch(items.filter(it=>!it.isCorr).map(it=>it.ref),
+      items.filter(it=>it.isCorr).map(it=>it.ref),null);
   }else if(kind==="correction"){
     const items=state.corrections.filter(c=>!c.printed&&entryMonth(c)===md.key)
       .map(c=>({cells:correctionCells(c),ref:c}));
-    if(!items.length){toast("未印刷の訂正行がありません。");return;}
-    if(startRow+items.length>p.rows&&!confirm(`このページに収まりません（${items.length}件）。次のページへ続けて印刷しますか？`)) return;
+    if(!items.length){toast("未印刷の訂正行がありません。");return null;}
+    if(startRow+items.length>p.rows&&!confirm(`このページに収まりません（${items.length}件）。次のページへ続けて印刷しますか？`)) return null;
     pages=flowPages(items,startRow,startSide,"correction");
     pages.forEach((pg,pi)=>{pg.qrPayloads=printedPayloads({month:md.key,side:pg.side,pg:pi,r0:pg.rows.length?pg.rows[0].rowIndex:startRow,entries:[],corrections:pg.items||[],allEntries:state.entries});});
     filename=`ledger-note-${md.key}-correction.pdf`;
-    markPrinted=()=>items.forEach(it=>{const t=state.corrections.find(x=>x.id===it.ref.id);if(t){t.printed=true;t.updatedAt=Date.now();}});
+    applyPrinted=()=>markPrintedBatch([],items.map(it=>it.ref),null);
   }
+  return {pages,align,filename,applyPrinted};
+}
+async function generatePdf(kind){
+  const job=buildPrintJob(kind); if(!job) return;
   try{
-    const bytes=await buildPdf(pages,{align});
-    download(new Blob([bytes],{type:"application/pdf"}),filename);
-    if(markPrinted){markPrinted();save();render();}
+    const bytes=await buildPdf(job.pages,{align:job.align});
+    download(new Blob([bytes],{type:"application/pdf"}),job.filename);
+    if(job.applyPrinted){job.applyPrinted();save();render();}
     toast("PDFを作成しました。「実際のサイズ」（倍率100%）で印刷してください。");
   }catch(err){
     console.error(err);
-    printFallback(pages,{align});
+    if(job.applyPrinted){job.applyPrinted();save();render();}
+    printFallback(job.pages,{align:job.align});
   }
 }
+function browserPrint(kind){
+  const job=buildPrintJob(kind); if(!job) return;
+  renderPrintPages(job.pages,{align:job.align});
+  if(job.applyPrinted){job.applyPrinted();save();render();}
+  toast("印刷画面を開きます。倍率100%など「実際のサイズ」に近い設定で印刷してください。");
+  setTimeout(()=>window.print(),300);
+}
 $("pdfBtn").addEventListener("click",()=>generatePdf($("pdfKind").value));
+$("browserPrintBtn").addEventListener("click",()=>browserPrint($("pdfKind").value));
 $("batchPrintBtn").addEventListener("click",()=>generatePdf("batch"));
 
 /* ---------- QR ---------- */
@@ -1295,7 +1380,7 @@ function packStateCompact(st,withMeta){
     draft:sanitizeDraft(st.draft),
     e:st.entries.map(e=>[e.id,e.seq,e.date,e.type==="income"?1:0,e.category,e.content,e.qty||0,e.unit||0,e.amount,e.printed?1:0,Number(e.updatedAt)||0]),
     c:st.corrections.map(c=>[c.id,c.seq,c.refId,c.date,c.content,c.delta,c.printed?1:0,Number(c.updatedAt)||0]),
-    cm:st.confirmedMonths,pr:st.profiles,ap:st.activeProfileId,sq:st.seq};
+    cm:st.confirmedMonths,tp:st.totalsPrintedMonths||{},lp:st.lastPrintBatch||null,pr:st.profiles,ap:st.activeProfileId,sq:st.seq};
   if(withMeta){ o.ua=Number(st.updatedAt)||0; o.dua=Number(st.draftUpdatedAt)||0; }
   return o;
 }
@@ -1303,7 +1388,7 @@ function unpackStateCompact(o){
   return {titleTemplate:o.tt,openingBalance:o.ob,categorySetId:o.cs||"custom",categories:o.cat,
     entries:(o.e||[]).map(a=>({id:a[0],seq:a[1],date:a[2],type:a[3]?"income":"expense",category:a[4],content:a[5],qty:a[6]||0,unit:a[7]||0,amount:a[8],printed:!!a[9],updatedAt:Number(a[10])||0})),
     corrections:(o.c||[]).map(a=>({id:a[0],seq:a[1],refId:a[2],date:a[3],content:a[4],delta:a[5],printed:!!a[6],updatedAt:Number(a[7])||0})),
-    confirmedMonths:o.cm||{},profiles:o.pr,activeProfileId:o.ap,seq:o.sq||0,
+    confirmedMonths:o.cm||{},totalsPrintedMonths:o.tp||{},lastPrintBatch:o.lp||null,profiles:o.pr,activeProfileId:o.ap,seq:o.sq||0,
     appUrl:sanitizeAppUrl(o.au),
     binding:o.bd==="r"?"right":"left",
     loadingGuide:["generic","holes-right","holes-left"].includes(o.lg)?o.lg:"generic",
@@ -1361,6 +1446,11 @@ function mergeStates(cur,inc){
   if(inc.binding) cur.binding=inc.binding==="right"?"right":"left";
   if(inc.loadingGuide) cur.loadingGuide=inc.loadingGuide;
   Object.assign(cur.confirmedMonths,inc.confirmedMonths||{});
+  if(!cur.totalsPrintedMonths) cur.totalsPrintedMonths={};
+  for(const k of Object.keys(inc.totalsPrintedMonths||{}))
+    if(Math.abs(Number(inc.totalsPrintedMonths[k])||0)>Math.abs(Number(cur.totalsPrintedMonths[k])||0))
+      cur.totalsPrintedMonths[k]=inc.totalsPrintedMonths[k];
+  if(batchStamp(inc.lastPrintBatch)>batchStamp(cur.lastPrintBatch)) cur.lastPrintBatch=inc.lastPrintBatch;
   for(const pr of inc.profiles||[])
     if(!cur.profiles.some(x=>x.id===pr.id)) cur.profiles.push(pr);
   cur.seq=Math.max(cur.seq||0,inc.seq||0);
@@ -1443,7 +1533,7 @@ function parseSyncPayloadText(text){
   return {state:st,updatedAt:st.updatedAt,deviceId:o.deviceId||""};
 }
 /* Merge remote into local without dropping records: union by id (newer
-   edit wins, printed flag is sticky), draft by newer timestamp,
+   edit wins, printed flag follows the newer edit so undo propagates), draft by newer timestamp,
    settings/categories/profiles from the newer side. */
 function mergeSyncStates(cur,inc){
   const remoteNewer=(Number(inc.updatedAt)||0)>(Number(cur.updatedAt)||0);
@@ -1452,23 +1542,34 @@ function mergeSyncStates(cur,inc){
   for(const e of inc.entries||[]){
     let local=cur.entries.find(x=>x.id===e.id)||cur.entries.find(x=>sameEntry(x,e));
     if(!local){ cur.entries.push(e); continue; }
-    const printed=!!(local.printed||e.printed);
+    const printed=(Number(e.updatedAt)||0)>(Number(local.updatedAt)||0)?!!e.printed
+      :(Number(local.updatedAt)||0)>(Number(e.updatedAt)||0)?!!local.printed
+      :!!(local.printed||e.printed);
     if((Number(e.updatedAt)||0)>(Number(local.updatedAt)||0))
       Object.assign(local,e,{id:local.id});
     local.printed=printed;
+    if(!printed) delete local.printedInfo;
     local.updatedAt=Math.max(Number(local.updatedAt)||0,Number(e.updatedAt)||0);
   }
   for(const c of inc.corrections||[]){
     let local=cur.corrections.find(x=>x.id===c.id);
     if(!local){ cur.corrections.push(c); continue; }
-    const printed=!!(local.printed||c.printed);
+    const printed=(Number(c.updatedAt)||0)>(Number(local.updatedAt)||0)?!!c.printed
+      :(Number(local.updatedAt)||0)>(Number(c.updatedAt)||0)?!!local.printed
+      :!!(local.printed||c.printed);
     if((Number(c.updatedAt)||0)>(Number(local.updatedAt)||0))
       Object.assign(local,c,{id:local.id});
     local.printed=printed;
+    if(!printed) delete local.printedInfo;
     local.updatedAt=Math.max(Number(local.updatedAt)||0,Number(c.updatedAt)||0);
   }
   for(const k of Object.keys(inc.confirmedMonths||{}))
     if(inc.confirmedMonths[k]) cur.confirmedMonths[k]=true;
+  if(!cur.totalsPrintedMonths) cur.totalsPrintedMonths={};
+  for(const k of Object.keys(inc.totalsPrintedMonths||{}))
+    if(Math.abs(Number(inc.totalsPrintedMonths[k])||0)>Math.abs(Number(cur.totalsPrintedMonths[k])||0))
+      cur.totalsPrintedMonths[k]=inc.totalsPrintedMonths[k];
+  if(batchStamp(inc.lastPrintBatch)>batchStamp(cur.lastPrintBatch)) cur.lastPrintBatch=inc.lastPrintBatch;
   if(remoteNewer){
     if(inc.categories) cur.categories=inc.categories;
     if(inc.categorySetId) cur.categorySetId=inc.categorySetId;
@@ -2048,7 +2149,7 @@ applyDraftToForm();
   const handled=await applyHashQr();
   if(!handled&&syncOn()&&syncConfigured()) pullSync();
 })();
-window.LedgerApp={fitCellText,measureMm,getState:()=>state,monthData,monthPages,profile,buildPdf,pageSvg,printedPayloads,applyPrintedPayload,buildDataPayloads,parseQrPayload,handleQrText,encodeQrPayloadText,extractQrPayloadText,currentAppUrl,applyHashQr,generateSyncCode,normalizeSyncCode,formatSyncCode,syncBlobId,encryptSyncText,decryptSyncText,mergeSyncStates,syncPullBlob,syncPushBlob,connectSyncCode,pushSync,pullSync};
+window.LedgerApp={fitCellText,measureMm,buildPrintJob,browserPrint,generatePdf,markPrintedBatch,undoLastPrint,togglePrinted,lastPrintBatchCount,totalsPrinted,getState:()=>state,monthData,monthPages,profile,buildPdf,pageSvg,printedPayloads,applyPrintedPayload,buildDataPayloads,parseQrPayload,handleQrText,encodeQrPayloadText,extractQrPayloadText,currentAppUrl,applyHashQr,generateSyncCode,normalizeSyncCode,formatSyncCode,syncBlobId,encryptSyncText,decryptSyncText,mergeSyncStates,syncPullBlob,syncPushBlob,connectSyncCode,pushSync,pullSync};
 </script>
 </body>
 </html>
