@@ -151,6 +151,7 @@ summary{cursor:pointer;font-weight:700}
     </select></label>
     <span id="appendInfo" class="sub" style="margin:0"></span>
     <span id="syncStatus" class="sub" style="margin:0" aria-live="polite"></span>
+    <span class="sub" id="buildStamp" style="margin:0">版 2026-12-23d</span>
     <span class="sub hideMobile" style="margin:0">同期オフ時はこの端末だけに保存します。</span>
   </div>
 </header>
@@ -340,7 +341,7 @@ const yen=n=>Math.round(n).toLocaleString("ja-JP");
 const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 
 function presetProfiles(){
-  const base={offsetX:0,offsetY:0,fontPt:10.5};
+  const base={offsetX:0,offsetY:0,fontPt:10.5,updatedAt:0};
   return [
     {id:"a4-30-7mm",name:"A4 30穴 7mm罫（要テスト印刷）",builtin:true,widthMm:210,heightMm:297,rows:37,pitchMm:7,firstLineMm:32,topBlank:2,holeMarginMm:24,oppMarginMm:10,holes:30,...base},
     {id:"maruman-l1100",name:"マルマン L1100 A4 30穴 7mm罫（要テスト印刷）",builtin:true,widthMm:210,heightMm:297,rows:37,pitchMm:7,firstLineMm:32,topBlank:2,holeMarginMm:24,oppMarginMm:10,holes:30,...base},
@@ -402,6 +403,10 @@ function normalizeState(){
   if(!state.totalsPrintedMonths||typeof state.totalsPrintedMonths!=="object") state.totalsPrintedMonths={};
   if(state.lastPrintBatch&&typeof state.lastPrintBatch!=="object") state.lastPrintBatch=null;
   if(!state.profiles||!state.profiles.length){state.profiles=presetProfiles();state.activeProfileId="a4-30-7mm";}
+  for(const pr of state.profiles){
+    pr.offsetX=Number(pr.offsetX)||0; pr.offsetY=Number(pr.offsetY)||0;
+    pr.fontPt=Number(pr.fontPt)||10.5; pr.updatedAt=Number(pr.updatedAt)||0;
+  }
   if(!state.categories) state.categories={income:[...CATEGORY_SETS.general.income],expense:[...CATEGORY_SETS.general.expense]};
   state.appUrl=sanitizeAppUrl(state.appUrl);
   if(!["generic","holes-right","holes-left"].includes(state.loadingGuide)) state.loadingGuide="generic";
@@ -418,6 +423,11 @@ function normalizeState(){
 }
 normalizeState();
 const profile=()=>state.profiles.find(p=>p.id===state.activeProfileId)||state.profiles[0];
+/* Paper calibration is per-profile and timestamped: sync merge must
+   never silently reset a locally set offset (see mergeSyncStates). */
+function touchProfile(p){ if(p) p.updatedAt=Date.now(); }
+function fmtMm(v){ const n=Math.round((Number(v)||0)*10)/10; return String(n); }
+function offsetLabel(){ const p=profile(); return `上下補正 ${fmtMm(p.offsetY)}mm・左右補正 ${fmtMm(p.offsetX)}mm`; }
 /* Binding: left = finished front holes left / back holes right;
    right = front holes right / back holes left. Layout mirrors by
    position only; column order and text never mirror. */
@@ -859,11 +869,16 @@ function renderPaper(){
   // would drop focus/caret and discard a not-yet-committed value.
   const grid=$("paperGrid");
   if(grid.contains(document.activeElement)){
-    grid.querySelectorAll("[data-paper]").forEach(el=>{
-      if(el!==document.activeElement) el.value=p[el.dataset.paper];
-    });
+    // Only sync sibling inputs if the grid still shows this profile;
+    // otherwise leave the typed values untouched (capture targets the
+    // grid's own profile, not whatever became active meanwhile).
+    if(grid.dataset.profileId===p.id)
+      grid.querySelectorAll("[data-paper]").forEach(el=>{
+        if(el!==document.activeElement) el.value=p[el.dataset.paper];
+      });
     return;
   }
+  grid.dataset.profileId=p.id;
   grid.innerHTML=PAPER_FIELDS.map(([k,label,step])=>
     `<label>${label}<input type="number" step="${step}" data-paper="${k}" value="${p[k]}"></label>`).join("");
 }
@@ -871,15 +886,19 @@ function renderPaper(){
    profile. Called before printing/exporting so a typed value applies
    even if no change/blur event ever fired for it. Empty or partial
    input ("", "-", ".") is ignored rather than stored as 0/NaN. */
+function gridProfile(){
+  const id=$("paperGrid")&&$("paperGrid").dataset.profileId;
+  return state.profiles.find(x=>x.id===id)||profile();
+}
 function capturePaperInputs(){
-  const p=profile(); let changed=false;
+  const p=gridProfile(); let changed=false;
   document.querySelectorAll("[data-paper]").forEach(el=>{
     const raw=String(el.value).trim();
     if(raw===""||raw==="-"||raw===".") return;
     const v=Number(raw);
     if(Number.isFinite(v)&&p[el.dataset.paper]!==v){ p[el.dataset.paper]=v; changed=true; }
   });
-  if(changed) save();
+  if(changed){ touchProfile(p); save(); }
   return changed;
 }
 
@@ -907,10 +926,9 @@ function captureAllInputs(){
   const bs=$("bindingSelect");
   if(bs){ const b=bs.value==="right"?"right":"left";
     if(state.binding!==b){ state.binding=b; changed=true; } }
-  const ps=$("profileSelect");
-  if(ps&&ps.value&&ps.value!==state.activeProfileId&&state.profiles.some(x=>x.id===ps.value)){
-    state.activeProfileId=ps.value; changed=true;
-  }
+  // NOTE: active profile is switched only by the profileSelect change
+  // handler. Reading it here could switch to a stale select value after
+  // a sync merge and print with that profile's (zero) offset instead.
   const draftBefore=JSON.stringify(sanitizeDraft(state.draft));
   captureDraftFromForm();
   if(JSON.stringify(sanitizeDraft(state.draft))!==draftBefore) changed=true;
@@ -1022,7 +1040,8 @@ document.addEventListener("input",ev=>{
     if(raw===""||raw==="-"||raw===".") return; // still typing
     const v=Number(raw);
     if(!Number.isFinite(v)) return;
-    profile()[el.dataset.paper]=v;
+    const gp=gridProfile();
+    gp[el.dataset.paper]=v; touchProfile(gp);
     save(); render(); // renderPaper skips the grid while it has focus
   }
 });
@@ -1073,7 +1092,7 @@ $("bindingSelect").addEventListener("change",e=>{state.binding=e.target.value===
 $("saveProfile").addEventListener("click",()=>{
   capturePaperInputs();
   const name=prompt("プロファイル名",profile().name+"（コピー）"); if(!name) return;
-  const copy={...profile(),id:uid(),name,builtin:false};
+  const copy={...profile(),id:uid(),name,builtin:false,updatedAt:Date.now()};
   state.profiles.push(copy); state.activeProfileId=copy.id; save(); render();
 });
 $("deleteProfile").addEventListener("click",()=>{
@@ -1086,6 +1105,7 @@ $("deleteProfile").addEventListener("click",()=>{
 $("resetProfile").addEventListener("click",()=>{
   const p=profile(); const def=presetProfiles().find(x=>x.id===p.id);
   if(def){Object.assign(p,def);} else {p.offsetX=0;p.offsetY=0;p.fontPt=10.5;}
+  touchProfile(p);
   save(); render(); toast("初期値に戻しました。");
 });
 function exportJsonFile(){
@@ -1208,7 +1228,7 @@ function renderPrintPages(pages,opts={}){
 }
 function printFallback(pages,opts={}){
   renderPrintPages(pages,opts);
-  toast("PDFを作れなかったため印刷画面を開きます（位置がずれる場合があります）。");
+  toast(`PDFを作れなかったため印刷画面を開きます（${offsetLabel()}・位置がずれる場合があります）。`);
   setTimeout(()=>window.print(),300);
 }
 /* Build the pages for a print kind once; PDF export and browser print
@@ -1284,7 +1304,7 @@ async function generatePdf(kind){
     const bytes=await buildPdf(job.pages,{align:job.align});
     download(new Blob([bytes],{type:"application/pdf"}),job.filename);
     if(job.applyPrinted){job.applyPrinted();save();render();}
-    toast("PDFを作成しました。「実際のサイズ」（倍率100%）で印刷してください。");
+    toast(`PDFを作成しました（${offsetLabel()}）。「実際のサイズ」（倍率100%）で印刷してください。`);
   }catch(err){
     console.error(err);
     if(job.applyPrinted){job.applyPrinted();save();render();}
@@ -1295,7 +1315,7 @@ function browserPrint(kind){
   const job=buildPrintJob(kind); if(!job) return;
   renderPrintPages(job.pages,{align:job.align});
   if(job.applyPrinted){job.applyPrinted();save();render();}
-  toast("印刷画面を開きます。倍率100%など「実際のサイズ」に近い設定で印刷してください。");
+  toast(`印刷画面を開きます（${offsetLabel()}）。倍率100%で印刷してください。`);
   setTimeout(()=>window.print(),300);
 }
 $("pdfBtn").addEventListener("click",()=>generatePdf($("pdfKind").value));
@@ -1676,7 +1696,9 @@ function mergeSyncStates(cur,inc){
     if(inc.categorySetId) cur.categorySetId=inc.categorySetId;
     if(inc.titleTemplate) cur.titleTemplate=inc.titleTemplate;
     if(inc.openingBalance!=null) cur.openingBalance=inc.openingBalance;
-    if(inc.activeProfileId) cur.activeProfileId=inc.activeProfileId;
+    // activeProfileId is device-local (paper/printer differ per device):
+    // a remote change must not switch this device's profile, which would
+    // silently print with another profile's zero offset.
     if(inc.binding) cur.binding=inc.binding==="right"?"right":"left";
     if(inc.loadingGuide) cur.loadingGuide=inc.loadingGuide;
   }
@@ -1686,11 +1708,24 @@ function mergeSyncStates(cur,inc){
       if(cur.categories[type]&&!cur.categories[type].includes(name)) cur.categories[type].push(name);
   for(const pr of inc.profiles||[]){
     const local=cur.profiles.find(x=>x.id===pr.id);
-    if(!local) cur.profiles.push(pr);
-    else if(remoteNewer) Object.assign(local,pr);
+    if(!local){ cur.profiles.push(pr); continue; }
+    const lt=Number(local.updatedAt)||0, rt=Number(pr.updatedAt)||0;
+    if(rt>lt){
+      Object.assign(local,pr); // profile edited more recently elsewhere
+    }else if(rt===lt&&remoteNewer){
+      // Legacy profiles without timestamps: take remote fields, but
+      // never wipe a locally set calibration back to zero.
+      const lox=Number(local.offsetX)||0, loy=Number(local.offsetY)||0;
+      Object.assign(local,pr);
+      if(lox) local.offsetX=lox;
+      if(loy) local.offsetY=loy;
+      local.updatedAt=lt;
+    }
+    // lt>rt: local profile is newer; keep it entirely.
   }
   if(!cur.profiles.some(x=>x.id===cur.activeProfileId)&&cur.profiles.length)
-    cur.activeProfileId=cur.profiles[0].id;
+    cur.activeProfileId=cur.profiles.some(x=>x.id===inc.activeProfileId)
+      ?inc.activeProfileId:cur.profiles[0].id;
   if((Number(inc.draftUpdatedAt)||0)>(Number(cur.draftUpdatedAt)||0)){
     cur.draft=sanitizeDraft(inc.draft);
     cur.draftUpdatedAt=Number(inc.draftUpdatedAt)||0;
@@ -2235,8 +2270,22 @@ $("entryForm").addEventListener("input",()=>{captureDraftFromForm();save();});
 $("entryForm").addEventListener("change",()=>{captureDraftFromForm();save();});
 window.addEventListener("storage",e=>{
   if(e.key!==LS_KEY||!e.newValue) return;
+  // Another tab may hold stale state: never let it reset this tab's
+  // paper calibration or switch the active profile.
+  const localProfiles=new Map((state.profiles||[]).map(pr=>[pr.id,{...pr}]));
+  const localActive=state.activeProfileId;
   try{ state={...defaultState(),...JSON.parse(e.newValue)}; }catch(err){ return; }
-  normalizeState(); render();
+  normalizeState();
+  for(const pr of state.profiles){
+    const lp=localProfiles.get(pr.id); if(!lp) continue;
+    const lt=Number(lp.updatedAt)||0, rt=Number(pr.updatedAt)||0;
+    if(lt>rt||(lt===rt&&((Number(lp.offsetX)||0)||(Number(lp.offsetY)||0)))){
+      pr.offsetX=Number(lp.offsetX)||0; pr.offsetY=Number(lp.offsetY)||0;
+      pr.updatedAt=Math.max(lt,rt);
+    }
+  }
+  if(state.profiles.some(x=>x.id===localActive)) state.activeProfileId=localActive;
+  render();
   if(!editingId&&!$("entryForm").contains(document.activeElement)) applyDraftToForm();
   scheduleSyncPush();
 });
