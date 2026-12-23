@@ -152,7 +152,7 @@ summary{cursor:pointer;font-weight:700}
     <span id="appendInfo" class="sub" style="margin:0"></span>
     <span id="syncStatus" class="sub" style="margin:0" aria-live="polite"></span>
     <span class="sub" id="offsetInfo" style="margin:0"></span>
-    <span class="sub" id="buildStamp" style="margin:0">版 2026-12-23k</span>
+    <span class="sub" id="buildStamp" style="margin:0">版 2026-12-23l</span>
     <span class="sub hideMobile" style="margin:0">同期オフ時はこの端末だけに保存します。</span>
   </div>
 </header>
@@ -516,6 +516,8 @@ const baselineY=(p,i)=>rowLineY(p,i)-p.pitchMm*0.22;
    on firstLineMm, not on topBlank. Guarded to stay one row above the
    header row so equivalent topBlank/firstLine combos cannot overlap. */
 const titleBaselineY=p=>Math.min(p.firstLineMm-p.pitchMm*0.22,baselineY(p,headerRowIndex(p))-p.pitchMm);
+/* Page label sits in the footer below the last ruled line, away from the QR. */
+const pageLabelBaselineY=(p,oy)=>Math.min(p.heightMm-3.5,rowLineY(p,p.rows-1)+4.5+oy);
 
 /* Page model: {side, rows:[{rowIndex,cells:[{col,text,align,bold}]}], title, headerRow, totalsRows, pageLabel} */
 function entryCells(e,bal){
@@ -694,12 +696,11 @@ function pageSvg(page,opts={}){
   }
   const titleY=titleBaselineY(p)+oy;
   if(page.title){
-    const labelW=page.pageLabel?measureMm(page.pageLabel,p.fontPt*0.9)+4:0;
-    const tf=fitCellText(page.title,Math.max(20,right-left-labelW),p.fontPt*1.35,(t,pt)=>measureMm(t,pt)*1.03,{minPt:8,maxLines:1});
+    const tf=fitCellText(page.title,Math.max(20,right-left),p.fontPt*1.35,(t,pt)=>measureMm(t,pt)*1.03,{minPt:8,maxLines:1});
     s+=`<text x="${left+ox}" y="${titleY}" font-size="${tf.sizePt*25.4/72}" font-weight="bold">${esc(tf.lines[0]||"")}</text>`;
   }
   if(page.pageLabel){
-    s+=`<text x="${right+ox}" y="${titleY}" font-size="${fs*0.9}" text-anchor="end" fill="#444">${esc(page.pageLabel)}</text>`;
+    s+=`<text x="${right+ox}" y="${pageLabelBaselineY(p,oy)}" font-size="${fs*0.85}" text-anchor="end" fill="#444">${esc(page.pageLabel)}</text>`;
   }
   if(page.header){
     const hy=baselineY(p,headerRowIndex(p))+oy;
@@ -1223,13 +1224,12 @@ async function buildPdf(pages,opts={}){
     }
     const titleY=titleBaselineY(p);
     if(page.title){
-      const labelW=page.pageLabel?measure(page.pageLabel,p.fontPt*0.9)+4:0;
-      const tf=fitCellText(page.title,Math.max(20,right-left-labelW),p.fontPt*1.35,measure,{minPt:8,maxLines:1});
+      const tf=fitCellText(page.title,Math.max(20,right-left),p.fontPt*1.35,measure,{minPt:8,maxLines:1});
       pg.drawText(tf.lines[0]||"",{x:X(left),y:Y(titleY),size:tf.sizePt,font});
     }
     if(page.pageLabel){
-      const w=font.widthOfTextAtSize(page.pageLabel,p.fontPt*0.9);
-      pg.drawText(page.pageLabel,{x:X(right)-w,y:Y(titleY),size:p.fontPt*0.9,font,color:rgb(0.25,0.25,0.25)});
+      const w=font.widthOfTextAtSize(page.pageLabel,p.fontPt*0.85);
+      pg.drawText(page.pageLabel,{x:X(right)-w,y:Y(pageLabelBaselineY(p,oy)-oy),size:p.fontPt*0.85,font,color:rgb(0.25,0.25,0.25)});
     }
     if(page.header){
       const hy=baselineY(p,headerRowIndex(p));
@@ -2452,7 +2452,7 @@ applyDraftToForm();
   const handled=await applyHashQr();
   if(!handled&&syncOn()&&syncConfigured()) pullSync();
 })();
-window.LedgerApp={qrPlacements,clampQr,capacities,paginate,pageEntryStartRow,suggestedStartRow,setTorch,updateTorchButton,torchSupported,titleBaselineY,entryStartRow,headerRowIndex,carryRowIndex,capturePaperInputs,fitCellText,measureMm,buildPrintJob,browserPrint,generatePdf,markPrintedBatch,undoLastPrint,togglePrinted,lastPrintBatchCount,totalsPrinted,getState:()=>state,monthData,monthPages,profile,buildPdf,pageSvg,printedPayloads,applyPrintedPayload,buildDataPayloads,parseQrPayload,handleQrText,encodeQrPayloadText,extractQrPayloadText,currentAppUrl,applyHashQr,generateSyncCode,normalizeSyncCode,formatSyncCode,syncBlobId,encryptSyncText,decryptSyncText,mergeSyncStates,syncPullBlob,syncPushBlob,syncDeleteBlob,connectSyncCode,pushSync,pullSync};
+window.LedgerApp={qrPlacements,clampQr,capacities,paginate,pageEntryStartRow,suggestedStartRow,setTorch,updateTorchButton,torchSupported,titleBaselineY,pageLabelBaselineY,entryStartRow,headerRowIndex,carryRowIndex,capturePaperInputs,fitCellText,measureMm,buildPrintJob,browserPrint,generatePdf,markPrintedBatch,undoLastPrint,togglePrinted,lastPrintBatchCount,totalsPrinted,getState:()=>state,monthData,monthPages,profile,buildPdf,pageSvg,printedPayloads,applyPrintedPayload,buildDataPayloads,parseQrPayload,handleQrText,encodeQrPayloadText,extractQrPayloadText,currentAppUrl,applyHashQr,generateSyncCode,normalizeSyncCode,formatSyncCode,syncBlobId,encryptSyncText,decryptSyncText,mergeSyncStates,syncPullBlob,syncPushBlob,syncDeleteBlob,connectSyncCode,pushSync,pullSync};
 </script>
 </body>
 </html>
