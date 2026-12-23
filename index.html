@@ -216,7 +216,7 @@ summary{cursor:pointer;font-weight:700}
       <button id="resetProfile">初期値に戻す</button>
     </div>
     <div class="grid" id="paperGrid"></div>
-    <p class="small">マルマン L1100 以外は実紙未確認です。必ず位置合わせテストを刷って確認してください。上下補正の初期値 +7.9mm は開発時のプリンター実測値で、機種により変わります。</p>
+    <p class="small">プリセットは目安です。必ず位置合わせテストを刷って、上下・左右補正を用紙とプリンターに合わせてください。</p>
   </details>
 
   <details>
@@ -224,10 +224,18 @@ summary{cursor:pointer;font-weight:700}
     <ul class="small" style="line-height:1.7;padding-left:18px">
       <li>横罫は紙の罫線を使い、文字と縦の区切り線だけを印刷します。</li>
       <li>PDFを Adobe Acrobat で「実際のサイズ」で印刷すると正確です（ブラウザ直接印刷はずれることがあります）。</li>
-      <li>手動両面：<b>表</b>は仕上がりで穴が左。プリンターへは<b>穴を右</b>にして差します。<b>裏</b>は仕上がりで穴が右。差すときは<b>穴を左</b>にします。</li>
+      <li id="loadingGuideText">手動両面：<b>表</b>は仕上がりで穴が左、<b>裏</b>は仕上がりで穴が右です。印刷面の向き・用紙の差し方はプリンターにより異なるため、取扱説明書を確認し、位置合わせテストで確かめてください。</li>
       <li>月を確定するまでは月計・次月繰越は印刷されません。確定後に「確定合計のみ」で合計だけ後から足せます。確定後に記録を直すと未確定に戻ります。</li>
       <li>印刷済みの記録を直すと、差額の訂正行が作られます。「訂正行」PDFで空き行へ印刷してください。</li>
     </ul>
+    <div class="row" style="margin-bottom:8px">
+      <label class="grow">差し方の案内<select id="loadingGuideSelect">
+        <option value="generic">プリンターに合わせる（一般的）</option>
+        <option value="holes-right">表は穴を右にして差す</option>
+        <option value="holes-left">表は穴を左にして差す</option>
+      </select></label>
+      <span class="small">案内文だけが変わります。</span>
+    </div>
     <div class="row">
       <button id="exportJson">JSON保存</button><button id="scanBtn2">スキャン</button><button id="qrShowBtn2">QRで渡す</button>
       <label style="flex-direction:row;align-items:center">JSON読み込み<input type="file" id="importJson" accept="application/json"></label>
@@ -347,9 +355,10 @@ const yen=n=>Math.round(n).toLocaleString("ja-JP");
 const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 
 function presetProfiles(){
-  const base={offsetX:0,offsetY:7.9,fontPt:10.5};
+  const base={offsetX:0,offsetY:0,fontPt:10.5};
   return [
-    {id:"maruman-l1100",name:"マルマン L1100 A4 30穴 7mm罫",builtin:true,widthMm:210,heightMm:297,rows:37,pitchMm:7,firstLineMm:32,topBlank:2,holeMarginMm:24,oppMarginMm:10,holes:30,...base},
+    {id:"a4-30-7mm",name:"A4 30穴 7mm罫（要テスト印刷）",builtin:true,widthMm:210,heightMm:297,rows:37,pitchMm:7,firstLineMm:32,topBlank:2,holeMarginMm:24,oppMarginMm:10,holes:30,...base},
+    {id:"maruman-l1100",name:"マルマン L1100 A4 30穴 7mm罫（要テスト印刷）",builtin:true,widthMm:210,heightMm:297,rows:37,pitchMm:7,firstLineMm:32,topBlank:2,holeMarginMm:24,oppMarginMm:10,holes:30,...base},
     {id:"a4-6mm",name:"A4 30穴 6mm罫（要テスト印刷）",builtin:true,widthMm:210,heightMm:297,rows:40,pitchMm:6,firstLineMm:30,topBlank:2,holeMarginMm:24,oppMarginMm:10,holes:30,...base},
     {id:"b5-6mm",name:"B5 26穴 6mm罫（要テスト印刷）",builtin:true,widthMm:182,heightMm:257,rows:36,pitchMm:6,firstLineMm:28,topBlank:2,holeMarginMm:22,oppMarginMm:9,holes:26,...base},
     {id:"b5-7mm",name:"B5 26穴 7mm罫（要テスト印刷）",builtin:true,widthMm:182,heightMm:257,rows:32,pitchMm:7,firstLineMm:28,topBlank:2,holeMarginMm:22,oppMarginMm:9,holes:26,...base},
@@ -387,13 +396,13 @@ function defaultState(){
       expense:[...CATEGORY_SETS.general.expense]
     },
     entries:[], corrections:[], confirmedMonths:{},
-    profiles:presetProfiles(), activeProfileId:"maruman-l1100", seq:0, draft:null, draftUpdatedAt:0, updatedAt:0, appUrl:""
+    profiles:presetProfiles(), activeProfileId:"a4-30-7mm", seq:0, draft:null, draftUpdatedAt:0, updatedAt:0, appUrl:"", loadingGuide:"generic"
   };
 }
 let state;
 try{ state=JSON.parse(localStorage.getItem(LS_KEY))||defaultState(); }
 catch(e){ state=defaultState(); }
-if(!state.profiles||!state.profiles.length){state.profiles=presetProfiles();state.activeProfileId="maruman-l1100";}
+if(!state.profiles||!state.profiles.length){state.profiles=presetProfiles();state.activeProfileId="a4-30-7mm";}
 if(!state.categorySetId) state.categorySetId="custom";
 if(!state.categories) state.categories={income:[...CATEGORY_SETS.general.income],expense:[...CATEGORY_SETS.general.expense]};
 function save(){
@@ -405,9 +414,10 @@ function normalizeState(){
   if(!Array.isArray(state.entries)) state.entries=[];
   if(!Array.isArray(state.corrections)) state.corrections=[];
   if(!state.confirmedMonths) state.confirmedMonths={};
-  if(!state.profiles||!state.profiles.length){state.profiles=presetProfiles();state.activeProfileId="maruman-l1100";}
+  if(!state.profiles||!state.profiles.length){state.profiles=presetProfiles();state.activeProfileId="a4-30-7mm";}
   if(!state.categories) state.categories={income:[...CATEGORY_SETS.general.income],expense:[...CATEGORY_SETS.general.expense]};
   state.appUrl=sanitizeAppUrl(state.appUrl);
+  if(!["generic","holes-right","holes-left"].includes(state.loadingGuide)) state.loadingGuide="generic";
   state.draft=sanitizeDraft(state.draft);
   state.draftUpdatedAt=Number(state.draftUpdatedAt)||0;
   state.updatedAt=Number(state.updatedAt)||0;
@@ -668,6 +678,16 @@ function render(){
       ?`紙のQRは ${eff} を開きます。空欄なら今開いているURLを使います。`
       :"URLが無いため紙のQRはデータそのものになります（アプリの「スキャン」で読めます）。公開URLを入れるとカメラで開けます。";
   }
+  const lgSel=$("loadingGuideSelect"), lgText=$("loadingGuideText");
+  if(lgSel&&document.activeElement!==lgSel) lgSel.value=state.loadingGuide||"generic";
+  if(lgText){
+    const baseTxt="手動両面：<b>表</b>は仕上がりで穴が左、<b>裏</b>は仕上がりで穴が右です。";
+    lgText.innerHTML = state.loadingGuide==="holes-right"
+      ? baseTxt+"このプリンターでは<b>表</b>は穴を右にして差し、<b>裏</b>は穴を左にして差します。"
+      : state.loadingGuide==="holes-left"
+      ? baseTxt+"このプリンターでは<b>表</b>は穴を左にして差し、<b>裏</b>は穴を右にして差します。"
+      : baseTxt+"印刷面の向き・用紙の差し方はプリンターにより異なるため、取扱説明書を確認し、位置合わせテストで確かめてください。";
+  }
   // category select keep selection
   const type=$("fType").value, cur=$("fCategory").value;
   $("fCategory").innerHTML=state.categories[type].map(c=>`<option ${c===cur?"selected":""}>${esc(c)}</option>`).join("");
@@ -689,7 +709,7 @@ function render(){
   const page={...pages[previewPage],side:previewSide};
   $("previewSvg").innerHTML=pageSvg(page,{preview:true});
   $("pageLabel").textContent=`${previewPage+1} / ${pages.length}`;
-  $("paperBadge").textContent=p.name+((p.id==="maruman-l1100"||p.name.includes("要テスト印刷"))?"":"・要テスト印刷");
+  $("paperBadge").textContent=p.name+(p.name.includes("要テスト印刷")?"":"・要テスト印刷");
 }
 function renderCategories(){
   const sel=$("categorySet");
@@ -842,6 +862,7 @@ $("sideBack").addEventListener("click",()=>{previewSide="back";render();});
 $("pagePrev").addEventListener("click",()=>{previewPage=Math.max(0,previewPage-1);render();});
 $("pageNext").addEventListener("click",()=>{previewPage++;render();});
 $("profileSelect").addEventListener("change",e=>{state.activeProfileId=e.target.value;save();render();});
+$("loadingGuideSelect").addEventListener("change",e=>{state.loadingGuide=e.target.value;save();render();});
 $("saveProfile").addEventListener("click",()=>{
   const name=prompt("プロファイル名",profile().name+"（コピー）"); if(!name) return;
   const copy={...profile(),id:uid(),name,builtin:false};
@@ -856,7 +877,7 @@ $("deleteProfile").addEventListener("click",()=>{
 });
 $("resetProfile").addEventListener("click",()=>{
   const p=profile(); const def=presetProfiles().find(x=>x.id===p.id);
-  if(def){Object.assign(p,def);} else {p.offsetX=0;p.offsetY=7.9;p.fontPt=10.5;}
+  if(def){Object.assign(p,def);} else {p.offsetX=0;p.offsetY=0;p.fontPt=10.5;}
   save(); render(); toast("初期値に戻しました。");
 });
 function exportJsonFile(){
