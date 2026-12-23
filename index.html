@@ -233,12 +233,6 @@ summary{cursor:pointer;font-weight:700}
         <option value="left">左綴じ</option>
         <option value="right">右綴じ</option>
       </select></label>
-      <label class="grow">差し方の案内<select id="loadingGuideSelect">
-        <option value="generic">プリンターに合わせる（一般的）</option>
-        <option value="holes-right">表は穴を右にして差す</option>
-        <option value="holes-left">表は穴を左にして差す</option>
-      </select></label>
-      <span class="small">案内文だけが変わります。</span>
     </div>
     <div class="row">
       <button id="exportJson">JSON保存</button><button id="scanBtn2">スキャン</button><button id="qrShowBtn2">QRで渡す</button>
@@ -700,13 +694,10 @@ function render(){
   }
   $("sideFront").textContent=`表（${sideHoleLabel("front")}）`;
   $("sideBack").textContent=`裏（${sideHoleLabel("back")}）`;
-  const lgSel=$("loadingGuideSelect"), lgText=$("loadingGuideText");
-  if(lgSel&&document.activeElement!==lgSel) lgSel.value=state.loadingGuide||"generic";
+  const lgText=$("loadingGuideText");
   if(lgText){
     const finF=holesOnLeft("front")?"左":"右", finB=holesOnLeft("back")?"左":"右";
-    const insF=state.loadingGuide==="holes-right"?"右"
-      :state.loadingGuide==="holes-left"?"左"
-      :(finF==="左"?"右":"左"); // generic: insert opposite the finished front
+    const insF=finF==="左"?"右":"左";
     const insB=insF==="右"?"左":"右";
     lgText.innerHTML=`手動両面：<b>表</b>は穴を${insF}、<b>裏</b>は穴を${insB}にして差してください。仕上がりは表が穴${finF}、裏が穴${finB}になります。`;
   }
@@ -884,7 +875,6 @@ $("sideBack").addEventListener("click",()=>{previewSide="back";render();});
 $("pagePrev").addEventListener("click",()=>{previewPage=Math.max(0,previewPage-1);render();});
 $("pageNext").addEventListener("click",()=>{previewPage++;render();});
 $("profileSelect").addEventListener("change",e=>{state.activeProfileId=e.target.value;save();render();});
-$("loadingGuideSelect").addEventListener("change",e=>{state.loadingGuide=e.target.value;save();render();});
 $("bindingSelect").addEventListener("change",e=>{state.binding=e.target.value==="right"?"right":"left";save();render();});
 $("saveProfile").addEventListener("click",()=>{
   const name=prompt("プロファイル名",profile().name+"（コピー）"); if(!name) return;
