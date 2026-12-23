@@ -152,7 +152,7 @@ summary{cursor:pointer;font-weight:700}
     <span id="appendInfo" class="sub" style="margin:0"></span>
     <span id="syncStatus" class="sub" style="margin:0" aria-live="polite"></span>
     <span class="sub" id="offsetInfo" style="margin:0"></span>
-    <span class="sub" id="buildStamp" style="margin:0">版 2026-12-23l</span>
+    <span class="sub" id="buildStamp" style="margin:0">版 2026-12-23m</span>
     <span class="sub hideMobile" style="margin:0">同期オフ時はこの端末だけに保存します。</span>
   </div>
 </header>
@@ -542,38 +542,29 @@ function correctionCells(c){
     {col:5,text:yen(bal),align:"right"},
   ];
 }
+/* Normal sheet printing (このページ／全ページ) and the preview print
+   ONLY the rows of entries not yet printed: no title, no header row,
+   no QR, no carry, no totals. Rows continue after the already-printed
+   rows (start row), like append printing. Balances are the full
+   chronological balances. */
 function monthPages(sideStart){
-  const p=profile(), md=monthData(), {map}=balanceMap();
-  const pages=paginate(md.entries,p,!md.showCarry);
-  let balBeforePage=md.before;
-  return pages.map((ents,pi)=>{
-    const side=pi%2===0?sideStart:(sideStart==="front"?"back":"front");
-    const isLast=pi===pages.length-1;
-    const startRow=pageEntryStartRow(p,pi,md.showCarry);
-    const rows=ents.map((e,i)=>({rowIndex:startRow+i,cells:entryCells(e,map[e.id])}));
-    const piInc=ents.filter(e=>e.type==="income").reduce((a,e)=>a+e.amount,0);
-    const piExp=ents.filter(e=>e.type==="expense").reduce((a,e)=>a+e.amount,0);
-    const balAfterPage=balBeforePage+piInc-piExp;
-    const carryRow=(pi>0||md.showCarry)?{rowIndex:carryRowIndex(p),cells:[
-      {col:2,text:pi===0?"前月繰越":"前ページ繰越",align:"left"},
-      {col:5,text:yen(balBeforePage),align:"right"}]}:null;
-    balBeforePage=balAfterPage;
-    const totals=[];
-    if(md.confirmed){
-      if(isLast){
-        totals.push({rowIndex:p.rows-2,cells:[{col:2,text:"月計",align:"left",bold:true},{col:3,text:yen(md.inc),align:"right",bold:true},{col:4,text:yen(md.exp),align:"right",bold:true}]});
-        totals.push({rowIndex:p.rows-1,cells:[{col:2,text:"次月繰越",align:"left",bold:true},{col:5,text:yen(md.after),align:"right",bold:true}]});
-      }else{
-        totals.push({rowIndex:p.rows-2,cells:[{col:2,text:"ページ計",align:"left",bold:true},{col:3,text:yen(piInc),align:"right",bold:true},{col:4,text:yen(piExp),align:"right",bold:true}]});
-        totals.push({rowIndex:p.rows-1,cells:[{col:2,text:"次ページへ繰越",align:"left",bold:true},{col:5,text:yen(balAfterPage),align:"right",bold:true}]});
-      }
-    }
-    return {side,rows,totals,title:titleText(),header:true,dividers:true,
-      pageLabel:`${pi+1} / ${pages.length} ページ（${side==="front"?"表":"裏"}）`,
-      qrPayloads:printedPayloads({month:md.key,side,pg:pi,r0:startRow,entries:ents,corrections:[]}),
-      carryRow,carry:null,
-      isLast,pageIndex:pi,pageCount:pages.length,entries:ents};
+  const md=monthData(), {map}=balanceMap();
+  const ents=md.entries.filter(e=>!e.printed);
+  if(!ents.length)
+    return [{side:sideStart,rows:[],totals:[],title:"",header:false,dividers:false,
+      pageLabel:"",qrPayloads:[],carryRow:null,carry:null,isLast:true,
+      pageIndex:0,pageCount:1,entries:[]}];
+  const startEl=$("startRow");
+  const startRow0=startRowEdited&&startEl
+    ?Math.max(0,Math.min(profile().rows-1,(Number(startEl.value)||1)-1))
+    :suggestedStartRow()-1;
+  const items=ents.map(e=>({cells:entryCells(e,map[e.id]),ref:e}));
+  const pages=flowPages(items,startRow0,sideStart,"append");
+  pages.forEach((pg,pi)=>{
+    pg.qrPayloads=[]; pg.entries=pg.items||[];
+    pg.isLast=pi===pages.length-1; pg.pageIndex=pi; pg.pageCount=pages.length;
   });
+  return pages;
 }
 function flowPages(items,startRow,startSide,kind){
   // items: [{cells}] placed from startRow, continuing on following pages
@@ -732,10 +723,6 @@ function pageSvg(page,opts={}){
   if(page.carryRow) drawRow(page.carryRow);
   page.rows.forEach(drawRow);
   (page.totals||[]).forEach(drawRow);
-  if(opts.preview&&page.isLast&&!monthData().confirmed){
-    const y=baselineY(p,p.rows-1)+oy;
-    s+=`<text x="${right+ox}" y="${y}" font-size="${fs*0.85}" text-anchor="end" fill="#bbb">（確定後に月計・次月繰越を印刷）</text>`;
-  }
   if(page.qrPayloads&&page.qrPayloads.length&&!opts.align){
     for(const q of qrPlacements(page,p,left,right)){
       const m=qrMatrix(q.text); if(!m) continue;
@@ -1301,15 +1288,17 @@ function buildPrintJob(kind){
     pages=[{side:"front",rows:[],totals:[],title:"",header:false,dividers:false,pageLabel:"",carry:null,carryRow:null},
            {side:"back",rows:[],totals:[],title:"",header:false,dividers:false,pageLabel:"",carry:null,carryRow:null}];
   }else if(kind==="page"||kind==="all"){
+    if(!md.entries.some(e=>!e.printed)){toast("未印刷の記録がありません。");return null;}
     const all=monthPages(startSide);
     pages=kind==="all"?all:[all[Math.min(previewPage,all.length-1)]];
     filename=`ledger-note-${md.key}.pdf`;
     applyPrinted=()=>markPrintedBatch(pages.flatMap(pg=>pg.entries||[]),[],null);
   }else if(kind==="totals"){
     if(!md.confirmed){toast("先に月を確定してください。");return null;}
-    const all=monthPages(startSide); const last=all[all.length-1];
-    pages=[{...last,rows:[],title:"",header:false,dividers:false,pageLabel:"",carry:null,carryRow:null,
-      qrPayloads:printedPayloads({month:md.key,side:last.side,pg:all.length-1,r0:entryStartRow(p),entries:[],corrections:[],totals:true})}];
+    pages=[{side:startSide,rows:[],title:"",header:false,dividers:false,pageLabel:"",carry:null,carryRow:null,
+      totals:[{rowIndex:p.rows-2,cells:[{col:2,text:"月計",align:"left",bold:true},{col:3,text:yen(md.inc),align:"right",bold:true},{col:4,text:yen(md.exp),align:"right",bold:true}]},
+              {rowIndex:p.rows-1,cells:[{col:2,text:"次月繰越",align:"left",bold:true},{col:5,text:yen(md.after),align:"right",bold:true}]}],
+      qrPayloads:printedPayloads({month:md.key,side:startSide,pg:0,r0:entryStartRow(p),entries:[],corrections:[],totals:true})}];
     filename=`ledger-note-${md.key}-totals.pdf`;
     applyPrinted=()=>markPrintedBatch([],[],md.key);
   }else if(kind==="append"){
