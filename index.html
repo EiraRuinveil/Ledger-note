@@ -152,7 +152,7 @@ summary{cursor:pointer;font-weight:700}
     <span id="appendInfo" class="sub" style="margin:0"></span>
     <span id="syncStatus" class="sub" style="margin:0" aria-live="polite"></span>
     <span class="sub" id="offsetInfo" style="margin:0"></span>
-    <span class="sub" id="buildStamp" style="margin:0">版 2026-12-23f</span>
+    <span class="sub" id="buildStamp" style="margin:0">版 2026-12-23h</span>
     <span class="sub hideMobile" style="margin:0">同期オフ時はこの端末だけに保存します。</span>
   </div>
 </header>
@@ -467,9 +467,15 @@ function displayContent(e){
 function titleText(){ return state.titleTemplate.replaceAll("{年}",viewYear).replaceAll("{月}",viewMonth); }
 
 /* ---------- layout ---------- */
+/* Early sheet layout: title / header row / carry row / entry rows /
+   totals in the last two rows. topBlank is the first entry row; at
+   least two rows above it are reserved for header + carry. */
+const entryStartRow=p=>Math.max(2,Math.min(p.rows-3,p.topBlank||0));
+const headerRowIndex=p=>entryStartRow(p)-2;
+const carryRowIndex=p=>entryStartRow(p)-1;
 function capacities(p){
-  const usable=Math.max(4,p.rows-p.topBlank);
-  return {full:Math.max(1,usable-1), last:Math.max(1,usable-3)};
+  const usable=Math.max(4,p.rows-entryStartRow(p));
+  return {full:Math.max(1,usable-2), last:Math.max(1,usable-2)};
 }
 function paginate(entries,p){
   const {full,last}=capacities(p); const pages=[]; let rest=[...entries];
@@ -488,7 +494,7 @@ function columns(p,side){
   const left=hl?p.holeMarginMm:p.oppMarginMm;
   const right=p.widthMm-(hl?p.oppMarginMm:p.holeMarginMm);
   const w=right-left;
-  const defs=[["日付",0.10],["区分",0.17],["内容",0],["収入",0.14],["支出",0.14],["残高",0.15]];
+  const defs=[["日付",0.10],["区分",0.17],["内容",0],["収入（円）",0.14],["支出（円）",0.14],["残高（円）",0.15]];
   const fixed=defs.reduce((s,d)=>s+d[1],0);
   let x=left; const cols=defs.map(([name,r])=>{
     const cw=(r===0?(1-fixed):r)*w; const c={name,x,w:cw}; x+=cw; return c;
@@ -524,25 +530,33 @@ function correctionCells(c){
 function monthPages(sideStart){
   const p=profile(), md=monthData(), {map}=balanceMap();
   const pages=paginate(md.entries,p);
+  const startRow=entryStartRow(p);
+  let balBeforePage=md.before;
   return pages.map((ents,pi)=>{
     const side=pi%2===0?sideStart:(sideStart==="front"?"back":"front");
     const isLast=pi===pages.length-1;
-    const rows=ents.map((e,i)=>({rowIndex:p.topBlank+i,cells:entryCells(e,map[e.id])}));
+    const rows=ents.map((e,i)=>({rowIndex:startRow+i,cells:entryCells(e,map[e.id])}));
+    const piInc=ents.filter(e=>e.type==="income").reduce((a,e)=>a+e.amount,0);
+    const piExp=ents.filter(e=>e.type==="expense").reduce((a,e)=>a+e.amount,0);
+    const balAfterPage=balBeforePage+piInc-piExp;
+    const carryRow={rowIndex:carryRowIndex(p),cells:[
+      {col:2,text:pi===0?"前月繰越":"前ページ繰越",align:"left"},
+      {col:5,text:yen(balBeforePage),align:"right"}]};
+    balBeforePage=balAfterPage;
     const totals=[];
     if(md.confirmed){
       if(isLast){
-        totals.push({rowIndex:p.rows-3,cells:[{col:2,text:"月計",align:"right",bold:true},{col:3,text:yen(md.inc),align:"right",bold:true},{col:4,text:yen(md.exp),align:"right",bold:true}]});
-        totals.push({rowIndex:p.rows-2,cells:[{col:2,text:"当月収支",align:"right",bold:true},{col:5,text:yen(md.inc-md.exp),align:"right",bold:true}]});
-        totals.push({rowIndex:p.rows-1,cells:[{col:2,text:"次月繰越",align:"right",bold:true},{col:5,text:yen(md.after),align:"right",bold:true}]});
+        totals.push({rowIndex:p.rows-2,cells:[{col:2,text:"月計",align:"left",bold:true},{col:3,text:yen(md.inc),align:"right",bold:true},{col:4,text:yen(md.exp),align:"right",bold:true}]});
+        totals.push({rowIndex:p.rows-1,cells:[{col:2,text:"次月繰越",align:"left",bold:true},{col:5,text:yen(md.after),align:"right",bold:true}]});
       }else{
-        const piInc=ents.filter(e=>e.type==="income").reduce((s,e)=>s+e.amount,0);
-        const piExp=ents.filter(e=>e.type==="expense").reduce((s,e)=>s+e.amount,0);
-        totals.push({rowIndex:p.rows-1,cells:[{col:2,text:"ページ計",align:"right",bold:true},{col:3,text:yen(piInc),align:"right",bold:true},{col:4,text:yen(piExp),align:"right",bold:true}]});
+        totals.push({rowIndex:p.rows-2,cells:[{col:2,text:"ページ計",align:"left",bold:true},{col:3,text:yen(piInc),align:"right",bold:true},{col:4,text:yen(piExp),align:"right",bold:true}]});
+        totals.push({rowIndex:p.rows-1,cells:[{col:2,text:"次ページへ繰越",align:"left",bold:true},{col:5,text:yen(balAfterPage),align:"right",bold:true}]});
       }
     }
-    return {side,rows,totals,title:titleText(),header:true,
-      qrPayloads:printedPayloads({month:md.key,side,pg:pi,r0:p.topBlank,entries:ents,corrections:[]}),
-      carry:pi===0?{rowIndex:p.topBlank-1>=0?p.topBlank-1:0,text:"前月繰越 "+yen(md.before)}:null,
+    return {side,rows,totals,title:titleText(),header:true,dividers:true,
+      pageLabel:`${pi+1} / ${pages.length} ページ（${side==="front"?"表":"裏"}）`,
+      qrPayloads:printedPayloads({month:md.key,side,pg:pi,r0:startRow,entries:ents,corrections:[]}),
+      carryRow,carry:null,
       isLast,pageIndex:pi,pageCount:pages.length,entries:ents};
   });
 }
@@ -552,10 +566,10 @@ function flowPages(items,startRow,startSide,kind){
   if(!items.length) return pages;
   while(idx<items.length){
     const side=pageNo%2===0?startSide:(startSide==="front"?"back":"front");
-    const firstRow=pageNo===0?startRow:p.topBlank;
+    const firstRow=pageNo===0?startRow:entryStartRow(p);
     const cap=Math.max(1,p.rows-firstRow-(kind==="append"?0:0));
     const slice=items.slice(idx,idx+cap);
-    pages.push({side,title:pageNo===0?titleText():"",header:pageNo===0,carry:null,totals:[],
+    pages.push({side,title:"",header:false,dividers:false,pageLabel:"",carry:null,carryRow:null,totals:[],
       rows:slice.map((it,i)=>({rowIndex:firstRow+i,cells:it.cells})),items:slice.map(s=>s.ref),itemObjs:slice});
     idx+=slice.length; pageNo++;
   }
@@ -646,7 +660,7 @@ function pageSvg(page,opts={}){
   s+=`<rect x="0" y="0" width="${p.widthMm}" height="${p.heightMm}" fill="white"/>`;
   if(opts.preview){
     for(let i=0;i<p.rows;i++){const y=rowLineY(p,i);s+=`<line x1="4" y1="${y}" x2="${p.widthMm-4}" y2="${y}" stroke="#cfe3f5" stroke-width="0.25"/>`;}
-    const my=rowLineY(p,Math.min(p.topBlank,p.rows-1))+oy;
+    const my=rowLineY(p,entryStartRow(p))+oy;
     s+=`<line x1="4" y1="${my}" x2="${p.widthMm-4}" y2="${my}" stroke="red" stroke-width="0.35" stroke-dasharray="2 1.5" opacity="0.75"/>`;
     s+=`<text x="${p.widthMm-5}" y="${my-1.2}" font-size="3.2" fill="red" text-anchor="end">補正位置</text>`;
     const hx=holesOnLeft(page.side)?9:p.widthMm-9;
@@ -659,24 +673,29 @@ function pageSvg(page,opts={}){
     s+=`<line x1="${left+ox}" y1="${by}" x2="${left+100+ox}" y2="${by}" stroke="red" stroke-width="0.5"/>`;
     s+=`<text x="${left+ox}" y="${by-2}" font-size="4" fill="red">100mm確認線（${esc(p.name)}／${page.side==="front"?"表":"裏"}・${sideHoleLabel(page.side)}）</text>`;
   }
-  // vertical dividers
-  const divTop=(page.header?rowLineY(p,Math.max(0,p.topBlank-1)):rowLineY(p,0))+oy;
-  const divBottom=rowLineY(p,p.rows-1)+oy;
-  for(let i=1;i<cols.length;i++){const x=cols[i].x+ox;s+=`<line x1="${x}" y1="${divTop}" x2="${x}" y2="${divBottom}" stroke="#888" stroke-width="0.25"/>`;}
-  if(page.title){
-    const tf=fitCellText(page.title,right-left,p.fontPt*1.35,(t,pt)=>measureMm(t,pt)*1.03,{minPt:8,maxLines:1});
-    s+=`<text x="${left+ox}" y="${Math.max(8,rowLineY(p,0)-p.pitchMm*0.6)+oy}" font-size="${tf.sizePt*25.4/72}" font-weight="bold">${esc(tf.lines[0]||"")}</text>`;
+  // vertical dividers (full height on normal month pages only)
+  if(page.dividers){
+    const divTop=rowLineY(p,headerRowIndex(p))-p.pitchMm+oy;
+    const divBottom=rowLineY(p,p.rows-1)+oy;
+    for(let i=1;i<cols.length;i++){const x=cols[i].x+ox;s+=`<line x1="${x}" y1="${divTop}" x2="${x}" y2="${divBottom}" stroke="#888" stroke-width="0.25"/>`;}
   }
-  if(page.header&&p.topBlank>=1){
-    const hy=baselineY(p,p.topBlank-1)+oy;
+  const titleY=baselineY(p,headerRowIndex(p))-p.pitchMm+oy;
+  if(page.title){
+    const labelW=page.pageLabel?measureMm(page.pageLabel,p.fontPt*0.9)+4:0;
+    const tf=fitCellText(page.title,Math.max(20,right-left-labelW),p.fontPt*1.35,(t,pt)=>measureMm(t,pt)*1.03,{minPt:8,maxLines:1});
+    s+=`<text x="${left+ox}" y="${titleY}" font-size="${tf.sizePt*25.4/72}" font-weight="bold">${esc(tf.lines[0]||"")}</text>`;
+  }
+  if(page.pageLabel){
+    s+=`<text x="${right+ox}" y="${titleY}" font-size="${fs*0.9}" text-anchor="end" fill="#444">${esc(page.pageLabel)}</text>`;
+  }
+  if(page.header){
+    const hy=baselineY(p,headerRowIndex(p))+oy;
     for(const c of cols){
       const anchor=c.name==="内容"?"start":"middle";
       const x=(anchor==="start"?c.x+1:c.x+c.w/2)+ox;
-      s+=`<text x="${x}" y="${hy}" font-size="${fs*0.9}" text-anchor="${anchor}" fill="#444">${c.name}</text>`;
+      const hf=fitCellText(c.name,c.w-1,p.fontPt*0.9,measureMm,{minPt:6.5,maxLines:1});
+      s+=`<text x="${x}" y="${hy}" font-size="${hf.sizePt*25.4/72}" text-anchor="${anchor}" fill="#444">${esc(hf.lines[0]||c.name)}</text>`;
     }
-  }
-  if(page.carry&&p.topBlank>=2){
-    s+=`<text x="${right+ox}" y="${baselineY(p,0)+oy}" font-size="${fs*0.9}" text-anchor="end" fill="#444">${esc(page.carry.text)}</text>`;
   }
   const drawRow=r=>{
     const y=baselineY(p,r.rowIndex)+oy;
@@ -696,6 +715,7 @@ function pageSvg(page,opts={}){
       });
     }
   };
+  if(page.carryRow) drawRow(page.carryRow);
   page.rows.forEach(drawRow);
   (page.totals||[]).forEach(drawRow);
   if(opts.preview&&page.isLast&&!monthData().confirmed){
@@ -706,7 +726,7 @@ function pageSvg(page,opts={}){
     for(const q of qrPlacements(page,p,left,right)){
       const m=qrMatrix(q.text); if(!m) continue;
       const n=m.getModuleCount(), cell=q.size/n;
-      const qx=Math.max(0.5,q.x+ox), qy=Math.max(0.5,q.y+oy);
+      const {qx,qy}=clampQr(q,p,ox,oy);
       s+=`<rect x="${qx-1.5}" y="${qy-1.5}" width="${q.size+3}" height="${q.size+3}" fill="white"/>`;
       for(let r=0;r<n;r++){let c=0;while(c<n){if(m.isDark(r,c)){let e=c;while(e<n&&m.isDark(r,e))e++;
         s+=`<rect x="${(qx+c*cell).toFixed(2)}" y="${(qy+r*cell).toFixed(2)}" width="${((e-c)*cell).toFixed(2)}" height="${cell.toFixed(2)}" fill="black"/>`;c=e;}else c++;}}
@@ -778,8 +798,8 @@ function suggestedStartRow(){
   const p=profile(), md=monthData();
   const printed=md.entries.filter(e=>e.printed).length;
   const {full}=capacities(p);
-  let used=p.topBlank+(printed===0?0:((printed-1)%full)+1);
-  if(used>p.rows-4) used=p.topBlank;
+  let used=entryStartRow(p)+(printed===0?0:((printed-1)%full)+1);
+  if(used>p.rows-3) used=entryStartRow(p);
   return used+1; // 1-based for UI
 }
 function renderPreview(){
@@ -1179,24 +1199,30 @@ async function buildPdf(pages,opts={}){
       pg.drawLine({start:{x:X(left),y:Y(by)},end:{x:X(left+100),y:Y(by)},thickness:1.2,color:rgb(1,0,0)});
       pg.drawText(`100mm確認線（${p.name}／${page.side==="front"?"表":"裏"}・${sideHoleLabel(page.side)}）`,{x:X(left),y:Y(by-2),size:10,font,color:rgb(1,0,0)});
     }
-    const divTop=page.header?rowLineY(p,Math.max(0,p.topBlank-1)):rowLineY(p,0);
-    const divBottom=rowLineY(p,p.rows-1);
-    for(let i=1;i<cols.length;i++) pg.drawLine({start:{x:X(cols[i].x),y:Y(divTop)},end:{x:X(cols[i].x),y:Y(divBottom)},thickness:0.5,color:rgb(0.45,0.45,0.45)});
+    if(page.dividers){
+      const divTop=rowLineY(p,headerRowIndex(p))-p.pitchMm;
+      const divBottom=rowLineY(p,p.rows-1);
+      for(let i=1;i<cols.length;i++) pg.drawLine({start:{x:X(cols[i].x),y:Y(divTop)},end:{x:X(cols[i].x),y:Y(divBottom)},thickness:0.5,color:rgb(0.45,0.45,0.45)});
+    }
+    const titleY=baselineY(p,headerRowIndex(p))-p.pitchMm;
     if(page.title){
-      const tf=fitCellText(page.title,right-left,p.fontPt*1.35,measure,{minPt:8,maxLines:1});
-      pg.drawText(tf.lines[0]||"",{x:X(left),y:Y(Math.max(8,rowLineY(p,0)-p.pitchMm*0.6)),size:tf.sizePt,font});
+      const labelW=page.pageLabel?measure(page.pageLabel,p.fontPt*0.9)+4:0;
+      const tf=fitCellText(page.title,Math.max(20,right-left-labelW),p.fontPt*1.35,measure,{minPt:8,maxLines:1});
+      pg.drawText(tf.lines[0]||"",{x:X(left),y:Y(titleY),size:tf.sizePt,font});
     }
-    if(page.header&&p.topBlank>=1){
-      const hy=baselineY(p,p.topBlank-1);
+    if(page.pageLabel){
+      const w=font.widthOfTextAtSize(page.pageLabel,p.fontPt*0.9);
+      pg.drawText(page.pageLabel,{x:X(right)-w,y:Y(titleY),size:p.fontPt*0.9,font,color:rgb(0.25,0.25,0.25)});
+    }
+    if(page.header){
+      const hy=baselineY(p,headerRowIndex(p));
       for(const c of cols){
-        const w=font.widthOfTextAtSize(c.name,p.fontPt*0.9);
+        const hf=fitCellText(c.name,c.w-1,p.fontPt*0.9,measure,{minPt:6.5,maxLines:1});
+        const name=hf.lines[0]||c.name;
+        const w=font.widthOfTextAtSize(name,hf.sizePt);
         const x=c.name==="内容"?X(c.x+1):X(c.x+c.w/2)-w/2;
-        pg.drawText(c.name,{x,y:Y(hy),size:p.fontPt*0.9,font,color:rgb(0.25,0.25,0.25)});
+        pg.drawText(name,{x,y:Y(hy),size:hf.sizePt,font,color:rgb(0.25,0.25,0.25)});
       }
-    }
-    if(page.carry&&p.topBlank>=2){
-      const w=font.widthOfTextAtSize(page.carry.text,p.fontPt*0.9);
-      pg.drawText(page.carry.text,{x:X(right)-w,y:Y(baselineY(p,0)),size:p.fontPt*0.9,font,color:rgb(0.25,0.25,0.25)});
     }
     const drawRow=r=>{
       const y=baselineY(p,r.rowIndex);
@@ -1215,13 +1241,14 @@ async function buildPdf(pages,opts={}){
         });
       }
     };
+    if(page.carryRow) drawRow(page.carryRow);
     page.rows.forEach(drawRow);
     (page.totals||[]).forEach(drawRow);
     if(page.qrPayloads&&page.qrPayloads.length&&!opts.align){
       for(const q of qrPlacements(page,p,left,right)){
         const m=qrMatrix(q.text); if(!m) continue;
         const n=m.getModuleCount(), cell=q.size/n;
-        const qx=Math.max(0.5,q.x+ox), qy=Math.max(0.5,q.y+oy);
+        const {qx,qy}=clampQr(q,p,ox,oy);
         pg.drawRectangle({x:mm2pt(qx-1.5),y:mm2pt(p.heightMm-(qy+q.size+1.5)),width:mm2pt(q.size+3),height:mm2pt(q.size+3),color:rgb(1,1,1)});
         for(let r=0;r<n;r++){let c=0;while(c<n){if(m.isDark(r,c)){let e=c;while(e<n&&m.isDark(r,e))e++;
           pg.drawRectangle({x:mm2pt(qx+c*cell),y:mm2pt(p.heightMm-(qy+(r+1)*cell)),width:mm2pt((e-c)*cell),height:mm2pt(cell),color:rgb(0,0,0)});c=e;}else c++;}}
@@ -1256,8 +1283,8 @@ function buildPrintJob(kind){
   let pages=[],align=false,applyPrinted=null,filename="ledger-note.pdf";
   if(kind==="align"){
     align=true;filename="ledger-note-alignment-test.pdf";
-    pages=[{side:"front",rows:[],totals:[],title:"",header:false,carry:null},
-           {side:"back",rows:[],totals:[],title:"",header:false,carry:null}];
+    pages=[{side:"front",rows:[],totals:[],title:"",header:false,dividers:false,pageLabel:"",carry:null,carryRow:null},
+           {side:"back",rows:[],totals:[],title:"",header:false,dividers:false,pageLabel:"",carry:null,carryRow:null}];
   }else if(kind==="page"||kind==="all"){
     const all=monthPages(startSide);
     pages=kind==="all"?all:[all[Math.min(previewPage,all.length-1)]];
@@ -1266,8 +1293,8 @@ function buildPrintJob(kind){
   }else if(kind==="totals"){
     if(!md.confirmed){toast("先に月を確定してください。");return null;}
     const all=monthPages(startSide); const last=all[all.length-1];
-    pages=[{...last,rows:[],title:"",header:false,carry:null,
-      qrPayloads:printedPayloads({month:md.key,side:last.side,pg:all.length-1,r0:p.topBlank,entries:[],corrections:[],totals:true})}];
+    pages=[{...last,rows:[],title:"",header:false,dividers:false,pageLabel:"",carry:null,carryRow:null,
+      qrPayloads:printedPayloads({month:md.key,side:last.side,pg:all.length-1,r0:entryStartRow(p),entries:[],corrections:[],totals:true})}];
     filename=`ledger-note-${md.key}-totals.pdf`;
     applyPrinted=()=>markPrintedBatch([],[],md.key);
   }else if(kind==="append"){
@@ -1824,6 +1851,14 @@ function qrMatrix(text){
     const q=qrcode(0,"L");q.addData(text,"Byte");q.make();return q;
   }catch(e){return null;}
 }
+/* QR must never clip at the page edge, whatever the correction:
+   clamp the final position (including white quiet zone + label)
+   inside the page. */
+function clampQr(q,p,ox,oy){
+  const qx=Math.min(Math.max(2,q.x+ox),Math.max(2,p.widthMm-q.size-2));
+  const qy=Math.min(Math.max(2,q.y+oy),Math.max(2,p.heightMm-q.size-6));
+  return {qx,qy};
+}
 function qrPlacements(page,p,left,right){
   const texts=page.qrPayloads||[];
   const size=p.firstLineMm>=26?16:13, gap=2, y=1.2;
@@ -2345,7 +2380,7 @@ applyDraftToForm();
   const handled=await applyHashQr();
   if(!handled&&syncOn()&&syncConfigured()) pullSync();
 })();
-window.LedgerApp={capturePaperInputs,fitCellText,measureMm,buildPrintJob,browserPrint,generatePdf,markPrintedBatch,undoLastPrint,togglePrinted,lastPrintBatchCount,totalsPrinted,getState:()=>state,monthData,monthPages,profile,buildPdf,pageSvg,printedPayloads,applyPrintedPayload,buildDataPayloads,parseQrPayload,handleQrText,encodeQrPayloadText,extractQrPayloadText,currentAppUrl,applyHashQr,generateSyncCode,normalizeSyncCode,formatSyncCode,syncBlobId,encryptSyncText,decryptSyncText,mergeSyncStates,syncPullBlob,syncPushBlob,syncDeleteBlob,connectSyncCode,pushSync,pullSync};
+window.LedgerApp={qrPlacements,clampQr,entryStartRow,headerRowIndex,carryRowIndex,capturePaperInputs,fitCellText,measureMm,buildPrintJob,browserPrint,generatePdf,markPrintedBatch,undoLastPrint,togglePrinted,lastPrintBatchCount,totalsPrinted,getState:()=>state,monthData,monthPages,profile,buildPdf,pageSvg,printedPayloads,applyPrintedPayload,buildDataPayloads,parseQrPayload,handleQrText,encodeQrPayloadText,extractQrPayloadText,currentAppUrl,applyHashQr,generateSyncCode,normalizeSyncCode,formatSyncCode,syncBlobId,encryptSyncText,decryptSyncText,mergeSyncStates,syncPullBlob,syncPushBlob,syncDeleteBlob,connectSyncCode,pushSync,pullSync};
 </script>
 </body>
 </html>
