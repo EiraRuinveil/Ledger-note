@@ -223,12 +223,16 @@ summary{cursor:pointer;font-weight:700}
     <summary>印刷のしかた・バックアップ</summary>
     <ul class="small" style="line-height:1.7;padding-left:18px">
       <li>横罫は紙の罫線を使い、文字と縦の区切り線だけを印刷します。</li>
-      <li>PDFを Adobe Acrobat で「実際のサイズ」で印刷すると正確です（ブラウザ直接印刷はずれることがあります）。</li>
-      <li id="loadingGuideText">手動両面：<b>表</b>は仕上がりで穴が左、<b>裏</b>は仕上がりで穴が右です。印刷面の向き・用紙の差し方はプリンターにより異なるため、取扱説明書を確認し、位置合わせテストで確かめてください。</li>
+      <li>PDFは Adobe Acrobat で「実際のサイズ」を選ぶ方法がおすすめです。ブラウザ印刷では倍率100%など「実際のサイズ」に近い設定を選んでください。</li>
+      <li id="loadingGuideText">手動両面：<b>表</b>は穴を右、<b>裏</b>は穴を左にして差してください。仕上がりは表が穴左、裏が穴右になります。</li>
       <li>月を確定するまでは月計・次月繰越は印刷されません。確定後に「確定合計のみ」で合計だけ後から足せます。確定後に記録を直すと未確定に戻ります。</li>
       <li>印刷済みの記録を直すと、差額の訂正行が作られます。「訂正行」PDFで空き行へ印刷してください。</li>
     </ul>
     <div class="row" style="margin-bottom:8px">
+      <label class="grow">綴じ方<select id="bindingSelect">
+        <option value="left">左綴じ</option>
+        <option value="right">右綴じ</option>
+      </select></label>
       <label class="grow">差し方の案内<select id="loadingGuideSelect">
         <option value="generic">プリンターに合わせる（一般的）</option>
         <option value="holes-right">表は穴を右にして差す</option>
@@ -396,7 +400,7 @@ function defaultState(){
       expense:[...CATEGORY_SETS.general.expense]
     },
     entries:[], corrections:[], confirmedMonths:{},
-    profiles:presetProfiles(), activeProfileId:"a4-30-7mm", seq:0, draft:null, draftUpdatedAt:0, updatedAt:0, appUrl:"", loadingGuide:"generic"
+    profiles:presetProfiles(), activeProfileId:"a4-30-7mm", seq:0, draft:null, draftUpdatedAt:0, updatedAt:0, appUrl:"", loadingGuide:"generic", binding:"left"
   };
 }
 let state;
@@ -418,6 +422,7 @@ function normalizeState(){
   if(!state.categories) state.categories={income:[...CATEGORY_SETS.general.income],expense:[...CATEGORY_SETS.general.expense]};
   state.appUrl=sanitizeAppUrl(state.appUrl);
   if(!["generic","holes-right","holes-left"].includes(state.loadingGuide)) state.loadingGuide="generic";
+  state.binding=state.binding==="right"?"right":"left";
   state.draft=sanitizeDraft(state.draft);
   state.draftUpdatedAt=Number(state.draftUpdatedAt)||0;
   state.updatedAt=Number(state.updatedAt)||0;
@@ -430,6 +435,13 @@ function normalizeState(){
 }
 normalizeState();
 const profile=()=>state.profiles.find(p=>p.id===state.activeProfileId)||state.profiles[0];
+/* Binding: left = finished front holes left / back holes right;
+   right = front holes right / back holes left. Layout mirrors by
+   position only; column order and text never mirror. */
+function holesOnLeft(side,binding){
+  return (side==="front")!==((binding||state.binding)==="right");
+}
+function sideHoleLabel(side){ return holesOnLeft(side)?"穴左":"穴右"; }
 
 const now=new Date();
 let viewYear=now.getFullYear(), viewMonth=now.getMonth()+1;
@@ -477,8 +489,9 @@ function paginate(entries,p){
   return pages;
 }
 function columns(p,side){
-  const left=side==="front"?p.holeMarginMm:p.oppMarginMm;
-  const right=p.widthMm-(side==="front"?p.oppMarginMm:p.holeMarginMm);
+  const hl=holesOnLeft(side);
+  const left=hl?p.holeMarginMm:p.oppMarginMm;
+  const right=p.widthMm-(hl?p.oppMarginMm:p.holeMarginMm);
   const w=right-left;
   const defs=[["日付",0.10],["区分",0.17],["内容",0],["収入",0.14],["支出",0.14],["残高",0.15]];
   const fixed=defs.reduce((s,d)=>s+d[1],0);
@@ -574,7 +587,7 @@ function pageSvg(page,opts={}){
   s+=`<rect x="0" y="0" width="${p.widthMm}" height="${p.heightMm}" fill="white"/>`;
   if(opts.preview){
     for(let i=0;i<p.rows;i++){const y=rowLineY(p,i);s+=`<line x1="4" y1="${y}" x2="${p.widthMm-4}" y2="${y}" stroke="#cfe3f5" stroke-width="0.25"/>`;}
-    const hx=page.side==="front"?9:p.widthMm-9;
+    const hx=holesOnLeft(page.side)?9:p.widthMm-9;
     const top=18,bottom=p.heightMm-18;
     for(let i=0;i<p.holes;i++){const y=p.holes===1?top:top+(bottom-top)*i/(p.holes-1);s+=`<circle cx="${hx}" cy="${y}" r="3" fill="none" stroke="#bbb" stroke-width="0.3"/>`;}
   }
@@ -582,7 +595,7 @@ function pageSvg(page,opts={}){
     for(let i=0;i<p.rows;i++){const y=rowLineY(p,i)+oy;s+=`<line x1="${left+ox}" y1="${y}" x2="${right+ox}" y2="${y}" stroke="red" stroke-width="0.3"/>`;}
     const by=p.heightMm-12+oy;
     s+=`<line x1="${left+ox}" y1="${by}" x2="${left+100+ox}" y2="${by}" stroke="red" stroke-width="0.5"/>`;
-    s+=`<text x="${left+ox}" y="${by-2}" font-size="4" fill="red">100mm確認線（${esc(p.name)}／${page.side==="front"?"表・穴左":"裏・穴右"}）</text>`;
+    s+=`<text x="${left+ox}" y="${by-2}" font-size="4" fill="red">100mm確認線（${esc(p.name)}／${page.side==="front"?"表":"裏"}・${sideHoleLabel(page.side)}）</text>`;
   }
   // vertical dividers
   const divTop=(page.header?rowLineY(p,Math.max(0,p.topBlank-1)):rowLineY(p,0))+oy;
@@ -678,15 +691,24 @@ function render(){
       ?`紙のQRは ${eff} を開きます。空欄なら今開いているURLを使います。`
       :"URLが無いため紙のQRはデータそのものになります（アプリの「スキャン」で読めます）。公開URLを入れるとカメラで開けます。";
   }
+  const bSel=$("bindingSelect");
+  if(bSel&&document.activeElement!==bSel) bSel.value=state.binding||"left";
+  const ss=$("startSide");
+  if(ss&&ss.options.length>=2){
+    ss.options[0].textContent=`表（穴は${holesOnLeft("front")?"左":"右"}）`;
+    ss.options[1].textContent=`裏（穴は${holesOnLeft("back")?"左":"右"}）`;
+  }
+  $("sideFront").textContent=`表（${sideHoleLabel("front")}）`;
+  $("sideBack").textContent=`裏（${sideHoleLabel("back")}）`;
   const lgSel=$("loadingGuideSelect"), lgText=$("loadingGuideText");
   if(lgSel&&document.activeElement!==lgSel) lgSel.value=state.loadingGuide||"generic";
   if(lgText){
-    const baseTxt="手動両面：<b>表</b>は仕上がりで穴が左、<b>裏</b>は仕上がりで穴が右です。";
-    lgText.innerHTML = state.loadingGuide==="holes-right"
-      ? baseTxt+"このプリンターでは<b>表</b>は穴を右にして差し、<b>裏</b>は穴を左にして差します。"
-      : state.loadingGuide==="holes-left"
-      ? baseTxt+"このプリンターでは<b>表</b>は穴を左にして差し、<b>裏</b>は穴を右にして差します。"
-      : baseTxt+"印刷面の向き・用紙の差し方はプリンターにより異なるため、取扱説明書を確認し、位置合わせテストで確かめてください。";
+    const finF=holesOnLeft("front")?"左":"右", finB=holesOnLeft("back")?"左":"右";
+    const insF=state.loadingGuide==="holes-right"?"右"
+      :state.loadingGuide==="holes-left"?"左"
+      :(finF==="左"?"右":"左"); // generic: insert opposite the finished front
+    const insB=insF==="右"?"左":"右";
+    lgText.innerHTML=`手動両面：<b>表</b>は穴を${insF}、<b>裏</b>は穴を${insB}にして差してください。仕上がりは表が穴${finF}、裏が穴${finB}になります。`;
   }
   // category select keep selection
   const type=$("fType").value, cur=$("fCategory").value;
@@ -863,6 +885,7 @@ $("pagePrev").addEventListener("click",()=>{previewPage=Math.max(0,previewPage-1
 $("pageNext").addEventListener("click",()=>{previewPage++;render();});
 $("profileSelect").addEventListener("change",e=>{state.activeProfileId=e.target.value;save();render();});
 $("loadingGuideSelect").addEventListener("change",e=>{state.loadingGuide=e.target.value;save();render();});
+$("bindingSelect").addEventListener("change",e=>{state.binding=e.target.value==="right"?"right":"left";save();render();});
 $("saveProfile").addEventListener("click",()=>{
   const name=prompt("プロファイル名",profile().name+"（コピー）"); if(!name) return;
   const copy={...profile(),id:uid(),name,builtin:false};
@@ -935,7 +958,7 @@ async function buildPdf(pages,opts={}){
       for(let i=0;i<p.rows;i++){const y=rowLineY(p,i);pg.drawLine({start:{x:X(left),y:Y(y)},end:{x:X(right),y:Y(y)},thickness:0.7,color:rgb(1,0,0)});}
       const by=p.heightMm-12;
       pg.drawLine({start:{x:X(left),y:Y(by)},end:{x:X(left+100),y:Y(by)},thickness:1.2,color:rgb(1,0,0)});
-      pg.drawText(`100mm確認線（${p.name}／${page.side==="front"?"表・穴左":"裏・穴右"}）`,{x:X(left),y:Y(by-2),size:10,font,color:rgb(1,0,0)});
+      pg.drawText(`100mm確認線（${p.name}／${page.side==="front"?"表":"裏"}・${sideHoleLabel(page.side)}）`,{x:X(left),y:Y(by-2),size:10,font,color:rgb(1,0,0)});
     }
     const divTop=page.header?rowLineY(p,Math.max(0,p.topBlank-1)):rowLineY(p,0);
     const divBottom=rowLineY(p,p.rows-1);
@@ -1056,7 +1079,7 @@ async function generatePdf(kind){
     const bytes=await buildPdf(pages,{align});
     download(new Blob([bytes],{type:"application/pdf"}),filename);
     if(markPrinted){markPrinted();save();render();}
-    toast("PDFを作成しました。Acrobatで「実際のサイズ」で印刷してください。");
+    toast("PDFを作成しました。「実際のサイズ」（倍率100%）で印刷してください。");
   }catch(err){
     console.error(err);
     printFallback(pages,{align});
@@ -1240,6 +1263,8 @@ function sanitizeDraft(d){
 function packStateCompact(st,withMeta){
   const o={tt:st.titleTemplate,ob:st.openingBalance,cs:st.categorySetId,cat:st.categories,
     au:sanitizeAppUrl(st.appUrl),
+    bd:st.binding==="right"?"r":"l",
+    lg:["generic","holes-right","holes-left"].includes(st.loadingGuide)?st.loadingGuide:"generic",
     draft:sanitizeDraft(st.draft),
     e:st.entries.map(e=>[e.id,e.seq,e.date,e.type==="income"?1:0,e.category,e.content,e.qty||0,e.unit||0,e.amount,e.printed?1:0,Number(e.updatedAt)||0]),
     c:st.corrections.map(c=>[c.id,c.seq,c.refId,c.date,c.content,c.delta,c.printed?1:0,Number(c.updatedAt)||0]),
@@ -1253,6 +1278,8 @@ function unpackStateCompact(o){
     corrections:(o.c||[]).map(a=>({id:a[0],seq:a[1],refId:a[2],date:a[3],content:a[4],delta:a[5],printed:!!a[6],updatedAt:Number(a[7])||0})),
     confirmedMonths:o.cm||{},profiles:o.pr,activeProfileId:o.ap,seq:o.sq||0,
     appUrl:sanitizeAppUrl(o.au),
+    binding:o.bd==="r"?"right":"left",
+    loadingGuide:["generic","holes-right","holes-left"].includes(o.lg)?o.lg:"generic",
     updatedAt:Number(o.ua)||0, draftUpdatedAt:Number(o.dua)||0,
     draft:sanitizeDraft(o.draft)};
 }
@@ -1304,6 +1331,8 @@ function mergeStates(cur,inc){
         if(!cur.categories[type].includes(name)) cur.categories[type].push(name);
   }
   if(!cur.appUrl&&inc.appUrl) cur.appUrl=sanitizeAppUrl(inc.appUrl);
+  if(inc.binding) cur.binding=inc.binding==="right"?"right":"left";
+  if(inc.loadingGuide) cur.loadingGuide=inc.loadingGuide;
   Object.assign(cur.confirmedMonths,inc.confirmedMonths||{});
   for(const pr of inc.profiles||[])
     if(!cur.profiles.some(x=>x.id===pr.id)) cur.profiles.push(pr);
@@ -1419,6 +1448,8 @@ function mergeSyncStates(cur,inc){
     if(inc.titleTemplate) cur.titleTemplate=inc.titleTemplate;
     if(inc.openingBalance!=null) cur.openingBalance=inc.openingBalance;
     if(inc.activeProfileId) cur.activeProfileId=inc.activeProfileId;
+    if(inc.binding) cur.binding=inc.binding==="right"?"right":"left";
+    if(inc.loadingGuide) cur.loadingGuide=inc.loadingGuide;
   }
   // Never lose a category name that records use.
   if(inc.categories) for(const type of ["income","expense"])
@@ -1494,7 +1525,7 @@ function qrPlacements(page,p,left,right){
   const texts=page.qrPayloads||[];
   const size=p.firstLineMm>=26?16:13, gap=2, y=1.2;
   return texts.map((text,i)=>{
-    const x=page.side==="front"?(right-size-i*(size+gap)):(left+i*(size+gap));
+    const x=holesOnLeft(page.side)?(right-size-i*(size+gap)):(left+i*(size+gap));
     return {text,x,y,size,label:"スキャン用"+(texts.length>1?` ${i+1}/${texts.length}`:"")};
   });
 }
