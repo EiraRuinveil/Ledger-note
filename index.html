@@ -1699,8 +1699,13 @@ function mergeSyncStates(cur,inc){
   cur.updatedAt=Math.max(Number(cur.updatedAt)||0,Number(inc.updatedAt)||0);
   return cur;
 }
-/* Supabase PostgREST adapter. Table: sync_blobs(id text pk, data text,
-   updated_at timestamptz). fetchFn/subtle are injectable for tests. */
+/* Sync transport. Primary path is three RPC functions
+   (get_sync_blob / put_sync_blob / delete_sync_blob) so the public key
+   never gets direct table access: no listing, no touching other rows
+   without knowing their hashed id. If the RPC functions are not
+   installed yet (404), fall back to direct table access so sync keeps
+   working until the hardening SQL is run; any other RPC error is a
+   real failure and must not fall back. fetchFn/subtle injectable. */
 function syncEndpoint(cfg){
   const url=String((cfg&&cfg.url)||"").trim().replace(/\/+$/,"");
   const anonKey=String((cfg&&cfg.anonKey)||"").trim();
@@ -1708,33 +1713,54 @@ function syncEndpoint(cfg){
   return {url:url,anonKey:anonKey,
     headers:{"apikey":anonKey,"Authorization":"Bearer "+anonKey,"Content-Type":"application/json"}};
 }
+function syncRpc(ep,name,body,fetchFn){
+  return (fetchFn||fetch)(ep.url+"/rest/v1/rpc/"+name,{
+    method:"POST",headers:ep.headers,body:JSON.stringify(body)});
+}
 async function syncPullBlob(cfg,code,fetchFn,subtle){
   const ep=syncEndpoint(cfg); if(!ep) throw new Error("同期できませんでした");
   const id=await syncBlobId(code,subtle);
-  const res=await (fetchFn||fetch)(
-    ep.url+"/rest/v1/sync_blobs?id=eq."+id+"&select=data,updated_at",
-    {headers:ep.headers});
+  const res=await syncRpc(ep,"get_sync_blob",{p_id:id},fetchFn);
+  if(res.status===404){ // RPC not installed yet: legacy table access
+    const r2=await (fetchFn||fetch)(
+      ep.url+"/rest/v1/sync_blobs?id=eq."+id+"&select=data,updated_at",
+      {headers:ep.headers});
+    if(!r2.ok) throw new Error("同期できませんでした");
+    const rows=await r2.json();
+    if(!rows||!rows.length) return null;
+    return decryptSyncText(code,rows[0].data,subtle);
+  }
   if(!res.ok) throw new Error("同期できませんでした");
-  const rows=await res.json();
-  if(!rows||!rows.length) return null;
-  return decryptSyncText(code,rows[0].data,subtle);
+  const row=await res.json();
+  const data=Array.isArray(row)?(row[0]&&row[0].data):(row&&row.data);
+  if(!data) return null;
+  return decryptSyncText(code,data,subtle);
 }
 async function syncPushBlob(cfg,code,plaintext,fetchFn,subtle){
   const ep=syncEndpoint(cfg); if(!ep) throw new Error("同期できませんでした");
   const id=await syncBlobId(code,subtle);
   const data=await encryptSyncText(code,plaintext,subtle);
-  const res=await (fetchFn||fetch)(ep.url+"/rest/v1/sync_blobs?on_conflict=id",{
-    method:"POST",
-    headers:{...ep.headers,"Prefer":"resolution=merge-duplicates,return=minimal"},
-    body:JSON.stringify({id:id,data:data,updated_at:new Date().toISOString()})});
+  const res=await syncRpc(ep,"put_sync_blob",{p_id:id,p_data:data},fetchFn);
+  if(res.status===404){ // RPC not installed yet: legacy table access
+    const r2=await (fetchFn||fetch)(ep.url+"/rest/v1/sync_blobs?on_conflict=id",{
+      method:"POST",
+      headers:{...ep.headers,"Prefer":"resolution=merge-duplicates,return=minimal"},
+      body:JSON.stringify({id:id,data:data,updated_at:new Date().toISOString()})});
+    if(!r2.ok) throw new Error("同期できませんでした");
+    return true;
+  }
   if(!res.ok) throw new Error("同期できませんでした");
   return true;
 }
 async function syncDeleteBlob(cfg,code,fetchFn,subtle){
   const ep=syncEndpoint(cfg); if(!ep) return false;
   const id=await syncBlobId(code,subtle);
-  const res=await (fetchFn||fetch)(ep.url+"/rest/v1/sync_blobs?id=eq."+id,
-    {method:"DELETE",headers:ep.headers});
+  const res=await syncRpc(ep,"delete_sync_blob",{p_id:id},fetchFn);
+  if(res.status===404){ // RPC not installed yet: legacy table access
+    const r2=await (fetchFn||fetch)(ep.url+"/rest/v1/sync_blobs?id=eq."+id,
+      {method:"DELETE",headers:ep.headers});
+    return !!r2.ok;
+  }
   return !!res.ok;
 }
 /*QR-CORE-END*/
@@ -2257,7 +2283,7 @@ applyDraftToForm();
   const handled=await applyHashQr();
   if(!handled&&syncOn()&&syncConfigured()) pullSync();
 })();
-window.LedgerApp={capturePaperInputs,fitCellText,measureMm,buildPrintJob,browserPrint,generatePdf,markPrintedBatch,undoLastPrint,togglePrinted,lastPrintBatchCount,totalsPrinted,getState:()=>state,monthData,monthPages,profile,buildPdf,pageSvg,printedPayloads,applyPrintedPayload,buildDataPayloads,parseQrPayload,handleQrText,encodeQrPayloadText,extractQrPayloadText,currentAppUrl,applyHashQr,generateSyncCode,normalizeSyncCode,formatSyncCode,syncBlobId,encryptSyncText,decryptSyncText,mergeSyncStates,syncPullBlob,syncPushBlob,connectSyncCode,pushSync,pullSync};
+window.LedgerApp={capturePaperInputs,fitCellText,measureMm,buildPrintJob,browserPrint,generatePdf,markPrintedBatch,undoLastPrint,togglePrinted,lastPrintBatchCount,totalsPrinted,getState:()=>state,monthData,monthPages,profile,buildPdf,pageSvg,printedPayloads,applyPrintedPayload,buildDataPayloads,parseQrPayload,handleQrText,encodeQrPayloadText,extractQrPayloadText,currentAppUrl,applyHashQr,generateSyncCode,normalizeSyncCode,formatSyncCode,syncBlobId,encryptSyncText,decryptSyncText,mergeSyncStates,syncPullBlob,syncPushBlob,syncDeleteBlob,connectSyncCode,pushSync,pullSync};
 </script>
 </body>
 </html>
