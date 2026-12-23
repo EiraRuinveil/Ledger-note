@@ -6,14 +6,14 @@
 <title>収支ノート | Ledger Note</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' fill='%23222'/%3E%3Cpath d='M3 5h10M3 8h10M3 11h10' stroke='white'/%3E%3C/svg%3E">
 <style>
-:root{--bg:#f4f4f2;--card:#fff;--ink:#222;--mut:#666;--line:#d8d8d2;--acc:#333;--red:#b00020;--ok:#176b3a}
+:root{color-scheme:light;--bg:#f4f4f2;--card:#fff;--ink:#222;--mut:#666;--line:#d8d8d2;--acc:#333;--red:#b00020;--ok:#176b3a}
 *{box-sizing:border-box}
 body{margin:0;font-family:"Hiragino Kaku Gothic ProN","Noto Sans JP",sans-serif;background:var(--bg);color:var(--ink);font-size:14px}
 header{position:sticky;top:0;z-index:20;background:#222;color:#fff;padding:8px 12px}
 .hrow{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
 #titleInput{flex:1 1 220px;min-width:0;font-size:17px;font-weight:700;background:transparent;color:#fff;border:1px solid #555;border-radius:6px;padding:6px 8px}
 button,select,input{font:inherit}
-button{cursor:pointer;border:1px solid #999;background:#fff;border-radius:6px;padding:6px 10px}
+button{cursor:pointer;border:1px solid #999;background:#fff;color:#222;border-radius:6px;padding:6px 10px}
 button:hover{background:#eee}
 header button,header select{background:#333;color:#fff;border-color:#666}
 header button:hover{background:#444}
@@ -141,6 +141,10 @@ summary{cursor:pointer;font-weight:700}
       <option value="front">表（穴は左）</option>
       <option value="back">裏（穴は右）</option>
     </select>
+    <label style="flex-direction:row;align-items:center;gap:4px">綴じ方<select id="bindingSelect" aria-label="綴じ方">
+      <option value="left">左綴じ</option>
+      <option value="right">右綴じ</option>
+    </select></label>
     <span id="appendInfo" class="sub" style="margin:0"></span>
     <span id="syncStatus" class="sub" style="margin:0" aria-live="polite"></span>
     <span class="sub hideMobile" style="margin:0">同期オフ時はこのブラウザ内のみ保存。</span>
@@ -228,12 +232,6 @@ summary{cursor:pointer;font-weight:700}
       <li>月を確定するまでは月計・次月繰越は印刷されません。確定後に「確定合計のみ」で合計だけ後から足せます。確定後に記録を直すと未確定に戻ります。</li>
       <li>印刷済みの記録を直すと、差額の訂正行が作られます。「訂正行」PDFで空き行へ印刷してください。</li>
     </ul>
-    <div class="row" style="margin-bottom:8px">
-      <label class="grow">綴じ方<select id="bindingSelect">
-        <option value="left">左綴じ</option>
-        <option value="right">右綴じ</option>
-      </select></label>
-    </div>
     <div class="row">
       <button id="exportJson">JSON保存</button><button id="scanBtn2">スキャン</button><button id="qrShowBtn2">QRで渡す</button>
       <label style="flex-direction:row;align-items:center">JSON読み込み<input type="file" id="importJson" accept="application/json"></label>
